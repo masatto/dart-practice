@@ -19,6 +19,7 @@ const FIREBASE_CONFIG = {
    ============================================================ */
 const Storage = (() => {
   const KEY = 'darts_records_v1';
+  const DELETED_KEY = 'darts_deleted_v1';
 
   function getAll() {
     try {
@@ -28,8 +29,21 @@ const Storage = (() => {
     }
   }
 
+  // 常に新しい日付順で保存する（後から過去日を記録しても順番が崩れないように）
   function saveAll(records) {
-    localStorage.setItem(KEY, JSON.stringify(records));
+    const sorted = [...records].sort((a, b) => b.date.localeCompare(a.date));
+    localStorage.setItem(KEY, JSON.stringify(sorted));
+  }
+
+  // 削除の印。クラウドへ伝わるまで残し、削除した記録が同期で復活するのを防ぐ
+  function getDeleted() {
+    try { return JSON.parse(localStorage.getItem(DELETED_KEY) || '[]'); } catch { return []; }
+  }
+  function setDeleted(list) { localStorage.setItem(DELETED_KEY, JSON.stringify(list)); }
+  function markDeleted(record) {
+    const mark = { id: record.id, date: record.date, deleted: true, updatedAt: new Date().toISOString() };
+    setDeleted(getDeleted().filter(d => d.id !== record.id).concat(mark));
+    return mark;
   }
 
   function add(record) {
@@ -47,8 +61,12 @@ const Storage = (() => {
     return true;
   }
 
+  // 削除の印を返す
   function remove(id) {
+    const record = getById(id);
+    if (!record) return null;
     saveAll(getAll().filter(r => r.id !== id));
+    return markDeleted(record);
   }
 
   function getById(id) {
@@ -68,7 +86,9 @@ const Storage = (() => {
     const result = [];
 
     Object.keys(byDate).sort().reverse().forEach(date => {
-      const recs = byDate[date];
+      // どの端末でも同じ記録が残るように順番を固定する
+      const recs = byDate[date].sort((a, b) =>
+        (a.createdAt || '').localeCompare(b.createdAt || '') || a.id.localeCompare(b.id));
       if (recs.length === 1) { result.push(recs[0]); return; }
 
       changed = true;
@@ -103,13 +123,14 @@ const Storage = (() => {
         updatedAt:       new Date().toISOString(),
       };
       result.push(merged);
+      recs.slice(1).forEach(markDeleted);   // まとめた側を消さないと同期のたびに二重に足される
     });
 
     if (changed) saveAll(result);
     return changed;
   }
 
-  return { getAll, saveAll, add, update, remove, getById, deduplicate };
+  return { getAll, saveAll, add, update, remove, getById, deduplicate, getDeleted, setDeleted };
 })();
 
 /* ============================================================
@@ -165,102 +186,99 @@ const Cloud = (() => {
     try { await col(uid).doc(record.id).set(record); } catch (e) { console.error('Cloud.save:', e); }
   }
 
-  async function deleteRecord(uid, id) {
-    if (!ready || !uid) return;
-    try { await col(uid).doc(id).delete(); } catch (e) { console.error('Cloud.delete:', e); }
-  }
-
-  // クラウドとローカルを双方向マージ（updatedAt の新しい方を正とする）
+  // クラウドとローカルを双方向マージ（updatedAt の新しい方を正とする。削除の印も同じ扱い）
+  // 増減した件数を返す。失敗したときは null
   async function syncAll(uid) {
-    if (!ready || !uid) return 0;
+    if (!ready || !uid) return null;
     try {
-      const snap = await col(uid).get();
-      const cloudRecords = snap.docs.map(d => d.data());
-      const localRecords = Storage.getAll();
+      const snap  = await col(uid).get();
+      const cloud = snap.docs.map(d => d.data());
 
+      // ここから saveAll までは await を挟まない（同期中に保存した記録を上書きしないため）
+      const local = Storage.getAll();
+      const marks = Storage.getDeleted();
+      const newer = (a, b) => (a.updatedAt || '') > (b.updatedAt || '');
       const merged = {};
-      [...localRecords, ...cloudRecords].forEach(r => {
+      [...marks, ...local, ...cloud].forEach(r => {
         const cur = merged[r.id];
-        if (!cur || new Date(r.updatedAt) > new Date(cur.updatedAt)) merged[r.id] = r;
+        if (!cur || newer(r, cur)) merged[r.id] = r;
       });
+      const all  = Object.values(merged);
+      const live = all.filter(r => !r.deleted);
+      Storage.saveAll(live);
 
-      const mergedArr = Object.values(merged).sort((a, b) => b.date.localeCompare(a.date));
+      // クラウドにない or より新しいものをアップロード
+      const cloudById = Object.fromEntries(cloud.map(r => [r.id, r]));
+      await Promise.all(all
+        .filter(r => !cloudById[r.id] || newer(r, cloudById[r.id]))
+        .map(r => col(uid).doc(r.id).set(r)));
 
-      // ローカルにない or より新しいレコードをアップロード
-      const cloudById = Object.fromEntries(cloudRecords.map(r => [r.id, r]));
-      await Promise.all(
-        mergedArr
-          .filter(r => !cloudById[r.id] || new Date(r.updatedAt) > new Date(cloudById[r.id].updatedAt))
-          .map(r => saveRecord(uid, r))
-      );
-
-      const added = mergedArr.length - localRecords.length;
-      Storage.saveAll(mergedArr);
-      return added;
+      // 伝え終わった削除の印だけ片付ける
+      Storage.setDeleted(Storage.getDeleted().filter(d =>
+        !marks.some(m => m.id === d.id && m.updatedAt === d.updatedAt)));
+      return live.length - local.length;
     } catch (e) {
       console.error('Cloud.syncAll:', e);
-      return 0;
+      return null;
     }
   }
 
-  return { isConfigured, init, onAuthChange, signIn, signOut, getUser, saveRecord, deleteRecord, syncAll };
+  return { isConfigured, init, onAuthChange, signIn, signOut, getUser, saveRecord, syncAll };
 })();
 
 /* ============================================================
    TIMER
    ============================================================ */
 const Timer = (() => {
-  let interval = null;
-  let seconds  = 0;
-  let running  = false;
+  let interval  = null;
+  let startedAt = null;   // 計測中の開始時刻。画面ロック中も進むよう時刻の差で計算する
+  let elapsed   = 0;      // 停止済みの合計（ミリ秒）
+  let added     = 0;      // 練習時間欄へ加算済みの分数
 
-  function tick() {
-    seconds++;
-    const el = document.getElementById('timer-display');
-    if (el) el.textContent =
-      `${String(Math.floor(seconds / 60)).padStart(2,'0')}:${String(seconds % 60).padStart(2,'0')}`;
-  }
+  const total = () => elapsed + (startedAt ? Date.now() - startedAt : 0);
 
-  function updateUI() {
+  function render() {
+    const sec = Math.floor(total() / 1000);
+    document.getElementById('timer-display').textContent = `${pad(Math.floor(sec / 60))}:${pad(sec % 60)}`;
     const btn = document.getElementById('timer-toggle');
-    if (!btn) return;
-    btn.textContent = running ? '⏸ 停止' : '▶ 開始';
-    btn.className   = `timer-btn timer-btn--${running ? 'stop' : 'start'}`;
+    btn.textContent = startedAt ? '⏸ 停止' : '▶ 開始';
+    btn.className   = `timer-btn timer-btn--${startedAt ? 'stop' : 'start'}`;
   }
 
   function start() {
-    if (running) return;
-    running  = true;
-    interval = setInterval(tick, 1000);
-    updateUI();
+    if (startedAt) return;
+    startedAt = Date.now();
+    interval  = setInterval(render, 1000);
+    render();
   }
 
   function stop() {
-    if (!running) return;
+    if (!startedAt) return;
     clearInterval(interval);
-    running = false;
-    updateUI();
-    if (seconds > 0) {
-      const field = document.getElementById('f-minutes');
-      if (field) {
-        const existing = Number(field.value) || 0;
-        field.value = existing + Math.max(1, Math.round(seconds / 60));
-      }
+    elapsed   = total();
+    startedAt = null;
+    render();
+    // 再開後の停止では、前回からの増加分だけを足す
+    const minutes = elapsed >= 1000 ? Math.max(1, Math.round(elapsed / 60000)) : 0;
+    const field   = document.getElementById('f-minutes');
+    if (minutes > added) {
+      field.value = (Number(field.value) || 0) + minutes - added;
+      added = minutes;
     }
   }
 
   function reset() {
     clearInterval(interval);
-    running  = false;
-    seconds  = 0;
-    const el = document.getElementById('timer-display');
-    if (el) el.textContent = '00:00';
-    updateUI();
+    startedAt = null;
+    elapsed   = 0;
+    added     = 0;
+    render();
   }
 
-  function toggle() { running ? stop() : start(); }
+  function toggle()   { startedAt ? stop() : start(); }
+  function isActive() { return startedAt !== null; }
 
-  return { toggle, reset };
+  return { toggle, stop, reset, isActive };
 })();
 
 /* ============================================================
@@ -327,7 +345,7 @@ function buildCricketGoalItem(n) {
       <div class="goal-input-wrap">
         <input type="number" class="goal-input goal-input--sm"
                value="${goalVal || ''}" placeholder="-"
-               inputmode="numeric"
+               step="any" inputmode="decimal"
                oninput="saveGoal('${key}', this.value)">
         <span class="goal-unit">投</span>
       </div>
@@ -360,7 +378,7 @@ function buildGoalItem(key, label, unit, placeholder) {
         <span class="goal-label">${label}</span>
         <div class="goal-input-wrap">
           <input type="number" class="goal-input" value="${goalVal || ''}"
-                 placeholder="${placeholder}" inputmode="numeric"
+                 placeholder="${placeholder}" step="any" inputmode="decimal"
                  oninput="saveGoal('${key}', this.value)">
           <span class="goal-unit">${unit}</span>
         </div>
@@ -526,7 +544,7 @@ const CricketCountMode = (() => {
     if (roundId) {
       CRICKET_NUMS.forEach(n => {
         const c = counts[n];
-        if (c.throws === 0) return;
+        if (c.hits < 10) return;   // 10カウント未達を入れると「最少投数」が不正に良くなる
         const input = document.getElementById(`${roundId}-${n}`);
         if (!input) return;
         input.value          = c.throws;
@@ -719,8 +737,8 @@ const Calc = {
   filterDays(records, days) {
     if (days === null) return records;
     const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - days);
-    const cutoffStr = cutoff.toISOString().split('T')[0];
+    cutoff.setDate(cutoff.getDate() - (days - 1));   // 今日を含めて days 日
+    const cutoffStr = `${cutoff.getFullYear()}-${pad(cutoff.getMonth() + 1)}-${pad(cutoff.getDate())}`;
     return records.filter(r => r.date >= cutoffStr);
   },
 
@@ -801,6 +819,7 @@ const State = {
   submitting:    false,
   cricketRounds: [],
   rotations:     [],
+  formSnapshot:  '',
 };
 
 /* ============================================================
@@ -1044,6 +1063,26 @@ function initRecordForm(editId) {
       updateTotalCalc();
     }
   }
+  State.formSnapshot = formContents();
+}
+
+// 未保存の入力があるか（開いた時点の内容と比べる）
+function formContents() {
+  return JSON.stringify([
+    ...['f-date', 'f-minutes', 'f-memo'].map(id => document.getElementById(id).value),
+    getCuGames(), getZoGames(), getCricketPractice(), State.rotations.map(s => s.id),
+  ]);
+}
+
+function hasUnsavedInput() {
+  return State.screen === 'record' &&
+    (formContents() !== State.formSnapshot || Timer.isActive() ||
+     !document.getElementById('rot-mode').classList.contains('hidden') ||
+     !document.getElementById('count-mode').classList.contains('hidden'));
+}
+
+function canLeaveForm() {
+  return !hasUnsavedInput() || confirm('保存していない入力があります。破棄して移動しますか？');
 }
 
 /* --- COUNT-UP --- */
@@ -1310,6 +1349,7 @@ function handleFormSubmit(e) {
   const date = document.getElementById('f-date').value;
   if (!date) { showToast('練習日を入力してください', 'error'); return; }
 
+  Timer.stop();   // 計測中のまま保存しても時間が入るように
   const practiceMinutes = Number(document.getElementById('f-minutes').value) || 0;
   const memo = document.getElementById('f-memo').value.trim();
   const cuGames = getCuGames();
@@ -1325,7 +1365,7 @@ function handleFormSubmit(e) {
   const now = new Date().toISOString();
 
   // Snapshot bests before save
-  const allBefore = Calc.allBests(Storage.getAll().filter(r => r.id !== State.editId));
+  const allBefore = Calc.allBests(Storage.getAll());
 
   const record = {
     id: State.editId || Utils.genId(),
@@ -1340,9 +1380,8 @@ function handleFormSubmit(e) {
     updatedAt:       now,
   };
 
-  if (State.editId) {
-    Storage.update(State.editId, record);
-  } else {
+  // 編集中に元の記録が同期で消えていた場合も、入力内容は失わず保存する
+  if (!State.editId || !Storage.update(State.editId, record)) {
     Storage.add(record);
   }
 
@@ -1811,9 +1850,20 @@ function init() {
     renderSyncBar(user);
     if (user) {
       const added = await Cloud.syncAll(user.uid);
-      Storage.deduplicate();
+      if (added === null) {
+        showToast('同期できませんでした。記録はこの端末に保存されています', 'error');
+        return;
+      }
       showToast(added > 0 ? `クラウドから${added}件を取得しました` : '同期完了 ✓');
-      navigate(State.screen);
+      if (hasUnsavedInput()) return;   // 入力中の画面は作り直さない
+      const merged = Storage.deduplicate();
+      if (State.screen === 'record') {
+        const id = Storage.getById(State.editId)?.id || Storage.getAll().find(r => r.date === Utils.today())?.id;
+        navigate('record', { editId: id });
+      } else {
+        navigate(State.screen);
+      }
+      if (merged) await Cloud.syncAll(user.uid);
     }
   });
 
@@ -1826,6 +1876,7 @@ function init() {
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const screen = btn.dataset.screen;
+      if (!canLeaveForm()) return;
       // 記録タブは当日重複チェックを挟む
       if (screen === 'record') {
         goToRecord();
@@ -1841,6 +1892,7 @@ function init() {
 
   // Record back button
   document.getElementById('record-back').addEventListener('click', () => {
+    if (!canLeaveForm()) return;
     navigate(State.editId ? 'history' : 'home');
   });
 
@@ -1855,6 +1907,7 @@ function init() {
   document.getElementById('add-zeroone-game').addEventListener('click', () => addZoGame());
   document.getElementById('add-cricket-round').addEventListener('click', () => addCricketRound());
   document.getElementById('cancel-record').addEventListener('click', () => {
+    if (!canLeaveForm()) return;
     navigate(State.editId ? 'history' : 'home');
   });
 
@@ -1862,9 +1915,9 @@ function init() {
   document.getElementById('confirm-yes').addEventListener('click', () => {
     if (pendingDeleteId) {
       const delId = pendingDeleteId;
-      Storage.remove(delId);
+      const mark  = Storage.remove(delId);
       const delUid = Cloud.getUser()?.uid;
-      if (delUid) Cloud.deleteRecord(delUid, delId);
+      if (delUid && mark) Cloud.saveRecord(delUid, mark);
       closeConfirm();
       closeModal();
       showToast('記録を削除しました');
