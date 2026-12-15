@@ -297,6 +297,11 @@ function buildGoalProgress(key, goalVal) {
     current = stats?.cricketAvg?.[n] ?? null;
     unit = '投'; lowerBetter = true;
   }
+  if (key.startsWith('rot_')) {
+    const n = key.replace('rot_', '');
+    current = stats ? RotCalc.mpr(n === 'total' ? stats.rotTotal : stats.rotation[n]) : null;
+    fixed = 2;
+  }
 
   if (current === null) return `<p class="goal-no-data">今月の記録がまだありません</p>`;
 
@@ -325,6 +330,23 @@ function buildCricketGoalItem(n) {
                inputmode="numeric"
                oninput="saveGoal('${key}', this.value)">
         <span class="goal-unit">投</span>
+      </div>
+      <div id="goal-prog-${key}">${goalVal ? buildGoalProgress(key, goalVal) : ''}</div>
+    </div>`;
+}
+
+function buildRotGoalItem(n) {
+  const key     = `rot_${n}`;
+  const goalVal = Goals.get()[key];
+  return `
+    <div class="goal-cricket-cell">
+      <div class="goal-cricket-num">${n === 'total' ? '全体' : n}</div>
+      <div class="goal-input-wrap">
+        <input type="number" class="goal-input goal-input--sm"
+               value="${goalVal || ''}" placeholder="-"
+               min="0" max="9" step="any" inputmode="decimal"
+               aria-label="ROTATION ${n === 'total' ? '全体' : n} 目標MPR"
+               oninput="saveGoal('${key}', this.value)">
       </div>
       <div id="goal-prog-${key}">${goalVal ? buildGoalProgress(key, goalVal) : ''}</div>
     </div>`;
@@ -869,6 +891,12 @@ function renderHome() {
     .sort((a, b) => cricketAvg[b] - cricketAvg[a])
     .slice(0, 3);
 
+  const rotBy   = RotCalc.byNum(RotCalc.sessions(thisMonth));
+  const rotWeak = CRICKET_NUMS
+    .filter(n => rotBy[n])
+    .sort((a, b) => RotCalc.mpr(rotBy[a]) - RotCalc.mpr(rotBy[b]))
+    .slice(0, 3);
+
   const now = new Date();
   const dateLabel = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（${['日','月','火','水','木','金','土'][now.getDay()]}）`;
 
@@ -924,6 +952,17 @@ function renderHome() {
             </div>`).join('')}
     </div>
 
+    ${rotWeak.length ? `
+      <div class="section-heading">ROTATION 今月の苦手ナンバー TOP3</div>
+      <div class="card">
+        ${rotWeak.map((n, i) => `
+          <div class="rank-row">
+            <div class="rank-num r${i+1}">${i+1}位</div>
+            <div class="rank-name">${n}</div>
+            <div class="rank-score">MPR ${rotFmt(RotCalc.mpr(rotBy[n]))}</div>
+          </div>`).join('')}
+      </div>` : ''}
+
     <div class="section-heading">今月の簡易レポート</div>
     <div class="card">${renderHomeReport(records, ym)}</div>
   `;
@@ -957,6 +996,7 @@ function renderHomeReport(records, ym) {
     ${row('練習日数',   stats.days,         prev?.days,         '日')}
     ${row('総投擲数',   stats.totalDarts,   prev?.totalDarts,   '投')}
     ${row('COUNT-UP最高', stats.cuBest,    prev?.cuBest,        'pts')}
+    ${row('ROTATION MPR', RotCalc.mpr(stats.rotTotal), prev ? RotCalc.mpr(prev.rotTotal) : null, '', 2)}
     ${row('501最少投数', stats.zoStats['501'].minDarts, prev?.zoStats['501']?.minDarts, '投', 0, true)}
   `;
 }
@@ -1557,6 +1597,10 @@ function renderBest() {
       <div class="goal-cricket-header">クリケット 平均投数目標（少ないほど達成）</div>
       <div class="goal-cricket-grid">
         ${CRICKET_NUMS.map(n => buildCricketGoalItem(n)).join('')}
+      </div>
+      <div class="goal-cricket-header">ROTATION MPR目標（高いほど達成）</div>
+      <div class="goal-cricket-grid">
+        ${['total', ...CRICKET_NUMS].map(n => buildRotGoalItem(n)).join('')}
       </div>
     </div>
   `;
