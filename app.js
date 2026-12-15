@@ -83,6 +83,9 @@ const Storage = (() => {
       const allRounds = recs.flatMap(r => Calc.cpRounds(r.cricketPractice));
       const mergedCp = allRounds.length ? allRounds : null;
 
+      // ROTATION: 全セッションを結合（同じidは1件に）
+      const allRot = [...new Map(recs.flatMap(r => r.rotationPractice || []).map(s => [s.id, s])).values()];
+
       // 練習時間: 合算
       const totalMin = recs.reduce((s, r) => s + (Number(r.practiceMinutes) || 0), 0);
 
@@ -94,6 +97,7 @@ const Storage = (() => {
         countUp:         allCuGames.length ? { games: allCuGames } : null,
         zeroOne:         allZo.length ? allZo : null,
         cricketPractice: mergedCp,
+        rotationPractice: allRot.length ? allRot : null,
         practiceMinutes: totalMin,
         memo:            memos.join(' / '),
         updatedAt:       new Date().toISOString(),
@@ -652,7 +656,7 @@ const Calc = {
   },
 
   totalDarts(r) {
-    return this.cuDarts(r.countUp?.games) + this.zoDarts(r.zeroOne) + this.cricketDarts(r.cricketPractice);
+    return this.cuDarts(r.countUp?.games) + this.zoDarts(r.zeroOne) + this.cricketDarts(r.cricketPractice) + RotCalc.darts(r.rotationPractice);
   },
 
   // Average throws per number across a set of records (all rounds)
@@ -725,6 +729,8 @@ const Calc = {
       cuBest, cuAvg,
       zoStats,
       cricketAvg: this.cricketAverages(filtered),
+      rotation:   RotCalc.byNum(RotCalc.sessions(filtered)),
+      rotTotal:   RotCalc.total(RotCalc.sessions(filtered)),
       memos: filtered.filter(r => r.memo).map(r => ({ date: r.date, memo: r.memo })),
     };
   },
@@ -753,6 +759,7 @@ const Calc = {
       zoBests,
       zoAvgBests,
       cricketBests: this.cricketBests(records),
+      rotBests:     RotCalc.bests(records),
       mBestDays:    mDays.length    ? Math.max(...mDays)    : null,
       mBestDarts:   mDarts.length   ? Math.max(...mDarts)   : null,
       mBestMinutes: mMinutes.length ? Math.max(...mMinutes) : null,
@@ -771,6 +778,7 @@ const State = {
   prevBests:     null,
   submitting:    false,
   cricketRounds: [],
+  rotations:     [],
 };
 
 /* ============================================================
@@ -960,6 +968,8 @@ function initRecordForm(editId) {
   Timer.reset();
   State.editId = editId;
   State.cricketRounds = [];
+  State.rotations = editId ? [...(Storage.getById(editId)?.rotationPractice || [])] : [];
+  renderRotationForm();
 
   document.getElementById('record-title').textContent = editId ? '練習記録を編集' : '練習を記録する';
   document.getElementById('f-date').value = Utils.today();
@@ -1234,12 +1244,14 @@ function updateTotalCalc() {
   const cuDarts = getCuGames().length * 24;
   const zoDarts = Calc.zoDarts(getZoGames());
   const cpDarts = Calc.cricketDarts(getCricketPractice());
-  const total   = cuDarts + zoDarts + cpDarts;
+  const rotDarts = RotCalc.darts(State.rotations);
+  const total   = cuDarts + zoDarts + cpDarts + rotDarts;
 
   document.querySelector('.total-darts').innerHTML = `${total.toLocaleString()}<span class="total-unit"> 投</span>`;
   document.getElementById('bd-countup').textContent = cuDarts;
   document.getElementById('bd-zeroone').textContent = zoDarts;
   document.getElementById('bd-cricket').textContent = cpDarts;
+  document.getElementById('bd-rotation').textContent = rotDarts;
 }
 
 function renumberRows(containerId) {
@@ -1264,7 +1276,7 @@ function handleFormSubmit(e) {
   const zoGames = getZoGames();
   const cp      = getCricketPractice();
 
-  if (!cuGames.length && !zoGames.length && !cp && !practiceMinutes && !memo) {
+  if (!cuGames.length && !zoGames.length && !cp && !State.rotations.length && !practiceMinutes && !memo) {
     showToast('何か入力してください', 'error');
     return;
   }
@@ -1283,6 +1295,7 @@ function handleFormSubmit(e) {
     countUp:         cuGames.length ? { games: cuGames } : null,
     zeroOne:         zoGames.length ? zoGames : null,
     cricketPractice: cp,
+    rotationPractice: State.rotations.length ? State.rotations : null,
     createdAt:       State.editId ? (Storage.getById(State.editId)?.createdAt || now) : now,
     updatedAt:       now,
   };
@@ -1292,6 +1305,8 @@ function handleFormSubmit(e) {
   } else {
     Storage.add(record);
   }
+
+  RotDraft.remove(State.rotations.map(s => s.id));
 
   const syncUid = Cloud.getUser()?.uid;
   if (syncUid) Cloud.saveRecord(syncUid, record);
@@ -1327,6 +1342,9 @@ function detectPBs(before, after) {
     const nv = after.cricketBests[n], ov = before.cricketBests[n];
     if (nv !== null && (ov === null || nv < ov)) pbs.push(`${n}最少: ${nv}投`);
   });
+
+  const rn = after.rotBests.total, ro = before.rotBests.total;
+  if (rn !== null && (ro === null || rn > ro)) pbs.push(`ROTATION MPR: ${rotFmt(rn)}`);
 
   return pbs;
 }
@@ -1364,6 +1382,7 @@ function renderHistory() {
         total > 0         ? `🎯 <strong>${total.toLocaleString()}投</strong>` : '',
         cuBest !== null   ? `C-UP <strong>${cuBest}pts</strong>` : '',
         zoMin  !== null   ? `01 <strong>${zoMin}投</strong>` : '',
+        r.rotationPractice?.length ? `ROTATION <strong>${rotFmt(RotCalc.mpr(RotCalc.total(r.rotationPractice)))}</strong>` : '',
       ].filter(Boolean).join('　');
 
       html += `
@@ -1448,6 +1467,11 @@ function showDetail(id) {
     html += `</div>`;
   }
 
+  // ROTATION
+  (r.rotationPractice || []).forEach((s, i, list) => {
+    html += `<div class="detail-section"><h3>ROTATION${list.length > 1 ? ` ${i + 1}` : ''}</h3>${rotSessionHtml(s)}</div>`;
+  });
+
   document.getElementById('modal-body').innerHTML = html;
   document.getElementById('modal-edit').onclick = () => { closeModal(); navigate('record', { editId: id }); };
   document.getElementById('modal-delete').onclick = () => openConfirm(id);
@@ -1512,6 +1536,12 @@ function renderBest() {
     </div>
 
     <div class="best-group">
+      <h3>ROTATION — 最高MPR（完走した練習）</h3>
+      ${bestItem('全体', val(b.rotBests.total, '', 2))}
+      ${CRICKET_NUMS.map(n => bestItem(n, val(b.rotBests[n], '', 2))).join('')}
+    </div>
+
+    <div class="best-group">
       <h3>月間ベスト</h3>
       ${bestItem('最多練習日数', val(b.mBestDays, '日'))}
       ${bestItem('最多投擲数', b.mBestDarts !== null ? `<span class="best-val">${b.mBestDarts.toLocaleString()}投</span>` : `<span class="best-val no-data">-</span>`)}
@@ -1565,8 +1595,10 @@ function renderRankingBody() {
   const recs   = Calc.filterDays(all, days);
   const avgs   = Calc.cricketAverages(recs);
   const hasData = CRICKET_NUMS.filter(n => avgs[n] !== null);
+  const rotHtml = rotStatsHtml(recs);
 
   if (!hasData.length) {
+    if (rotHtml) return rotHtml;
     return '<div class="empty-state"><div class="empty-icon">🎯</div><p>この期間のデータがありません</p></div>';
   }
 
@@ -1585,7 +1617,7 @@ function renderRankingBody() {
     </div>`;
 
   return table('苦手ランキング — 投数が多い順', worst) +
-         table('得意ランキング — 投数が少ない順', best);
+         table('得意ランキング — 投数が少ない順', best) + rotHtml;
 }
 
 /* ============================================================
@@ -1665,6 +1697,17 @@ function renderMonthly() {
     </div>
   `;
 
+  if (stats.rotTotal.throws) {
+    const m = RotCalc.mpr;
+    html += `
+      <div class="monthly-card">
+        <h3>ROTATION MPR</h3>
+        ${detailRow('全体', cmp(m(stats.rotTotal), prev ? m(prev.rotTotal) : null, '', 2))}
+        ${CRICKET_NUMS.filter(n => stats.rotation[n]).map(n =>
+          detailRow(n, cmp(m(stats.rotation[n]), prev ? m(prev.rotation[n]) : null, '', 2))).join('')}
+      </div>`;
+  }
+
   if (stats.memos.length) {
     html += `<div class="monthly-card"><h3>メモ一覧</h3>`;
     stats.memos.forEach(m => {
@@ -1716,6 +1759,7 @@ function init() {
   // カスタムUI初期化
   NumPad.init();
   CricketCountMode.init();
+  RotationMode.init();
 
   // Firebase初期化・認証状態の監視
   Cloud.init();

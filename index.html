@@ -96,12 +96,21 @@
             </div>
           </div>
 
+          <!-- ROTATION -->
+          <div class="form-section">
+            <h2 class="section-title">🔄 ROTATION</h2>
+            <p class="section-desc">4人分を1人で順番に投げます。3投ごとに次のナンバーへ進みます</p>
+            <div id="rot-config"></div>
+            <button type="button" id="rot-start" class="btn-add">▶ 練習を開始</button>
+            <div id="rot-list"></div>
+          </div>
+
           <!-- 総投擲数 -->
           <div class="form-section total-section">
             <h2 class="section-title">総投擲数（自動計算）</h2>
             <div id="total-calc">
               <div class="total-darts">0<span class="total-unit"> 投</span></div>
-              <div class="total-breakdown">
+              <div class="total-breakdown total-breakdown--4">
                 <div class="breakdown-item">
                   <div class="b-label">COUNT-UP</div>
                   <div class="b-value" id="bd-countup">0</div>
@@ -113,6 +122,10 @@
                 <div class="breakdown-item">
                   <div class="b-label">クリケット</div>
                   <div class="b-value" id="bd-cricket">0</div>
+                </div>
+                <div class="breakdown-item">
+                  <div class="b-label">ROTATION</div>
+                  <div class="b-value" id="bd-rotation">0</div>
                 </div>
               </div>
             </div>
@@ -268,9 +281,44 @@
     </div>
   </div>
 
+  <!-- ROTATION 全画面モード -->
+  <div id="rot-mode" class="count-mode hidden">
+    <div class="cm-header">
+      <button class="cm-close" id="rot-close">✕ 終了</button>
+      <div class="cm-progress" id="rot-progress"></div>
+    </div>
+    <div id="rot-play">
+      <div class="rot-players" id="rot-players"></div>
+      <div class="cm-body">
+        <div class="cm-number" id="rot-number"></div>
+        <div class="rot-darts" id="rot-darts"></div>
+        <div class="rot-last" id="rot-last"></div>
+      </div>
+      <div class="cm-actions">
+        <button class="cm-action cm-action--miss" id="rot-miss">ミス</button>
+        <div class="cm-hit-grid">
+          <button class="cm-action cm-action--hit" id="rot-s">S<small>シングル</small></button>
+          <button class="cm-action cm-action--hit" id="rot-d">D<small>ダブル</small></button>
+          <button class="cm-action cm-action--hit" id="rot-t">T<small>トリプル</small></button>
+        </div>
+      </div>
+      <div class="cm-footer">
+        <button class="cm-next" id="rot-undo">↩ 1投戻す</button>
+      </div>
+    </div>
+    <div id="rot-result" class="hidden">
+      <div class="rot-result-body" id="rot-result-body"></div>
+      <div class="cm-footer rot-result-actions">
+        <button class="btn-primary btn-large" id="rot-add">記録に追加</button>
+        <button class="cm-next" id="rot-continue"></button>
+      </div>
+    </div>
+  </div>
+
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+  <script src="rotation.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
