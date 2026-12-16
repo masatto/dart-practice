@@ -243,6 +243,9 @@ const Timer = (() => {
     const btn = document.getElementById('timer-toggle');
     btn.textContent = startedAt ? '⏸ 停止' : '▶ 開始';
     btn.className   = `timer-btn timer-btn--${startedAt ? 'stop' : 'start'}`;
+    document.querySelectorAll('.cm-clock').forEach(el => {
+      el.textContent = sec || startedAt ? document.getElementById('timer-display').textContent : '';
+    });
   }
 
   function start() {
@@ -250,6 +253,8 @@ const Timer = (() => {
     startedAt = Date.now();
     interval  = setInterval(render, 1000);
     render();
+    KeepAwake.update();
+    FormDraft.save();
   }
 
   function stop() {
@@ -258,6 +263,7 @@ const Timer = (() => {
     elapsed   = total();
     startedAt = null;
     render();
+    KeepAwake.update();
     // 再開後の停止では、前回からの増加分だけを足す
     const minutes = elapsed >= 1000 ? Math.max(1, Math.round(elapsed / 60000)) : 0;
     const field   = document.getElementById('f-minutes');
@@ -265,6 +271,7 @@ const Timer = (() => {
       field.value = (Number(field.value) || 0) + minutes - added;
       added = minutes;
     }
+    FormDraft.save();
   }
 
   function reset() {
@@ -273,12 +280,105 @@ const Timer = (() => {
     elapsed   = 0;
     added     = 0;
     render();
+    KeepAwake.update();
+  }
+
+  function getState() { return { elapsed, startedAt, added }; }
+
+  // 読み込み直したときの復元。長く放置されていた場合は、最後に操作した時点で止める
+  function restore(st, savedAt) {
+    if (!st) return;
+    const stale = st.startedAt && Date.now() - savedAt > 60 * 60 * 1000;
+    elapsed = st.elapsed + (stale ? savedAt - st.startedAt : 0);
+    added   = st.added;
+    if (st.startedAt && !stale) {
+      startedAt = st.startedAt;
+      interval  = setInterval(render, 1000);
+    }
+    render();
+    KeepAwake.update();
   }
 
   function toggle()   { startedAt ? stop() : start(); }
   function isActive() { return startedAt !== null; }
 
-  return { toggle, stop, reset, isActive };
+  return { toggle, stop, reset, isActive, getState, restore };
+})();
+
+/* ============================================================
+   KEEP AWAKE（計測中・練習画面の表示中は画面を消さない）
+   ============================================================ */
+const KeepAwake = (() => {
+  let lock    = null;
+  let pending = false;
+
+  const isOpen = id => !document.getElementById(id).classList.contains('hidden');
+  const wanted = () => Timer.isActive() || isOpen('rot-mode') || isOpen('count-mode');
+
+  async function update() {
+    if (!('wakeLock' in navigator) || pending) return;
+    if (!wanted()) { lock?.release(); lock = null; return; }
+    if (lock || document.visibilityState !== 'visible') return;
+    pending = true;
+    try {
+      lock = await navigator.wakeLock.request('screen');
+      lock.addEventListener('release', () => { lock = null; });
+    } catch { /* 省電力モードなどで拒否された場合は通常どおり消灯する */ }
+    pending = false;
+    if (!wanted()) { lock?.release(); lock = null; }
+  }
+
+  // 別のアプリから戻ると解除されているので取り直す
+  document.addEventListener('visibilitychange', update);
+  return { update };
+})();
+
+/* ============================================================
+   FORM DRAFT（保存前の入力を端末に残す）
+   ============================================================ */
+const FormDraft = (() => {
+  const KEY = 'darts_form_draft_v1';
+  let paused = false;
+
+  function get() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }
+  function clear() { localStorage.removeItem(KEY); }
+
+  function save() {
+    if (paused || State.screen !== 'record') return;
+    const count = CricketCountMode.getState();
+    if (formContents() === State.formSnapshot && !Timer.isActive() && !count) { clear(); return; }
+    const val = id => document.getElementById(id).value;
+    localStorage.setItem(KEY, JSON.stringify({
+      savedAt: Date.now(), editId: State.editId,
+      date: val('f-date'), minutes: val('f-minutes'), memo: val('f-memo'),
+      cu: getCuGames(), zo: getZoGames(), rounds: getCricketRounds(), rotations: State.rotations,
+      timer: Timer.getState(), count,
+    }));
+  }
+
+  function restore() {
+    const d = get();
+    if (!d) return;
+    paused = true;
+    ['countup-games', 'zeroone-games', 'cricket-rounds'].forEach(id => { document.getElementById(id).innerHTML = ''; });
+    State.cricketRounds = [];
+    State.rotations     = d.rotations;
+    document.getElementById('f-date').value    = d.date;
+    document.getElementById('f-minutes').value = d.minutes;
+    document.getElementById('f-memo').value    = d.memo;
+    d.cu.forEach(g => addCuGame(g.score));
+    d.zo.forEach(g => addZoGame(g.type, g.average));
+    d.rounds.forEach(r => addCricketRound(r));
+    Timer.restore(d.timer, d.savedAt);
+    renderRotationForm();
+    updateTotalCalc();
+    if (d.count) CricketCountMode.resume(d.count);
+    paused = false;
+    save();
+    showToast('入力の続きを開きました');
+  }
+
+  return { get, clear, save, restore };
 })();
 
 /* ============================================================
@@ -394,11 +494,13 @@ const NumPad = (() => {
   let currentInput = null;
   let currentValue = '';
   let allowDecimal = false;
+  let limit        = null;
 
   function open(inputEl, opts = {}) {
     currentInput = inputEl;
     currentValue = String(inputEl.value || '');
     allowDecimal = !!opts.decimal;
+    limit        = opts.max || null;
 
     document.getElementById('numpad-label').textContent = opts.label || '入力';
     updateDisplay();
@@ -436,6 +538,10 @@ const NumPad = (() => {
   }
 
   function confirm() {
+    if (limit && Number(currentValue) > limit) {
+      showToast(`${limit}以下で入力してください`, 'error');
+      return;
+    }
     if (currentInput) {
       currentInput.value = currentValue;
       currentInput.dispatchEvent(new Event('input', { bubbles: true }));
@@ -469,116 +575,114 @@ const NumPad = (() => {
    CRICKET COUNT MODE
    ============================================================ */
 const CricketCountMode = (() => {
-  let roundId   = null;
-  let numIndex  = 0;
-  let counts    = {};
-  let advancing = false;
+  let roundId  = null;
+  let numIndex = 0;
+  let log      = [];     // 投げた順に { i: ナンバーの位置, c: カウント }
+  let timer    = null;   // 10カウント後の自動送り
+
+  const $      = id => document.getElementById(id);
+  const isLast = () => numIndex === CRICKET_NUMS.length - 1;
+
+  function countOf(i) {
+    const mine = log.filter(t => t.i === i);
+    return { throws: mine.length, hits: mine.reduce((n, t) => n + t.c, 0) };
+  }
 
   function open(rid) {
-    roundId   = rid;
-    numIndex  = 0;
-    advancing = false;
-    CRICKET_NUMS.forEach(n => { counts[n] = { throws: 0, hits: 0 }; });
-    document.getElementById('count-mode').classList.remove('hidden');
-    renderNum();
+    roundId  = rid;
+    numIndex = 0;
+    log      = [];
+    show();
   }
 
-  const HIT_IDS = ['cm-hit-s', 'cm-hit-d', 'cm-hit-t'];
-
-  function setHitButtonsDisabled(disabled) {
-    document.getElementById('cm-miss').disabled = disabled;
-    HIT_IDS.forEach(id => { document.getElementById(id).disabled = disabled; });
+  function show() {
+    $('count-mode').classList.remove('hidden');
+    KeepAwake.update();
+    render();
   }
 
-  function renderNum() {
-    const n    = CRICKET_NUMS[numIndex];
-    const done = counts[n].hits >= 10;
-
-    document.getElementById('cm-number').textContent   = n;
-    document.getElementById('cm-progress').textContent = `${numIndex + 1} / ${CRICKET_NUMS.length}`;
-    updateStatus();
-    setHitButtonsDisabled(done);
-  }
-
-  function updateStatus() {
-    const n    = CRICKET_NUMS[numIndex];
-    const { throws, hits } = counts[n];
-    const done = hits >= 10;
-    const el   = document.getElementById('cm-status');
-    el.textContent = done ? `✓ ${throws}投で10カウント！` : `${throws}投　${hits}/10`;
-    el.className   = `cm-status${done ? ' cm-status--done' : ''}`;
-  }
-
-  function miss() {
-    if (advancing) return;
-    counts[CRICKET_NUMS[numIndex]].throws++;
-    updateStatus();
-  }
-
-  function hit(count) {
-    if (advancing) return;
+  function render() {
     const n = CRICKET_NUMS[numIndex];
-    counts[n].throws++;
-    counts[n].hits += count;
+    const { throws, hits } = countOf(numIndex);
+    const done = hits >= 10;
 
-    const done = counts[n].hits >= 10;
-    setHitButtonsDisabled(done);
-    updateStatus();
+    $('cm-number').textContent   = n;
+    $('cm-progress').textContent = `${numIndex + 1} / ${CRICKET_NUMS.length}`;
+    $('cm-status').textContent   = done ? `${throws}投で10カウント！` : `${throws}投　${hits}/10`;
+    $('cm-status').className     = `cm-status${done ? ' cm-status--done' : ''}`;
+    ['cm-miss', 'cm-hit-s', 'cm-hit-d'].forEach(id => { $(id).disabled = done; });
+    $('cm-hit-t').disabled  = done || n === 'Bull';   // Bull にトリプルはない
+    $('cm-undo').disabled   = log.length === 0;
+    $('cm-next').textContent = isLast() ? '終了する' : '次のナンバーへ →';
+  }
 
-    if (done && numIndex < CRICKET_NUMS.length - 1) {
-      advancing = true;
-      setTimeout(() => { advancing = false; next(); }, 1200);
-    }
+  function push(c) {
+    if (countOf(numIndex).hits >= 10) return;
+    log.push({ i: numIndex, c });
+    render();
+    FormDraft.save();
+    if (countOf(numIndex).hits >= 10 && !isLast()) timer = setTimeout(next, 1200);
+  }
+
+  function undo() {
+    clearTimeout(timer);
+    const last = log.pop();
+    if (!last) return;
+    numIndex = last.i;
+    render();
+    FormDraft.save();
   }
 
   function next() {
-    if (numIndex < CRICKET_NUMS.length - 1) {
-      numIndex++;
-      renderNum();
-    } else {
-      finish();
-    }
+    clearTimeout(timer);
+    if (isLast()) { finish(); return; }
+    numIndex++;
+    render();
+    FormDraft.save();
   }
 
   function finish() {
-    if (roundId) {
-      CRICKET_NUMS.forEach(n => {
-        const c = counts[n];
-        if (c.hits < 10) return;   // 10カウント未達を入れると「最少投数」が不正に良くなる
-        const input = document.getElementById(`${roundId}-${n}`);
-        if (!input) return;
-        input.value          = c.throws;
-        input.dataset.throws = c.throws;
-        input.dataset.hits   = c.hits;
-
-        const infoEl = document.getElementById(`cnt-${roundId}-${n}`);
-        if (infoEl) {
-          const done     = c.hits >= 10;
-          infoEl.textContent = done ? `✓ ${c.throws}投` : `${c.throws}投 ${c.hits}/10`;
-          infoEl.className   = `cnt-info${done ? ' cnt-info--done' : ''}`;
-        }
-      });
-      updateCricketCalc();
-      updateTotalCalc();
-    }
-    close();
+    clearTimeout(timer);
+    CRICKET_NUMS.forEach((n, i) => {
+      const { throws, hits } = countOf(i);
+      const input = $(`${roundId}-${n}`);
+      if (!throws || !input) return;
+      const done = hits >= 10;
+      if (done) input.value = throws;   // 10カウント未達を入れると「最少投数」が不正に良くなる
+      const info = $(`cnt-${roundId}-${n}`);
+      info.textContent = done ? '' : `途中 ${hits}/10`;
+    });
+    roundId = null;
+    log     = [];
+    $('count-mode').classList.add('hidden');
+    KeepAwake.update();
+    updateCricketCalc();
+    updateTotalCalc();
   }
 
-  function close() {
-    document.getElementById('count-mode').classList.add('hidden');
-    roundId = null;
+  // 読み込み直しからの復元用。round は何番目の回か
+  function getState() {
+    return roundId ? { round: State.cricketRounds.indexOf(roundId), numIndex, log } : null;
+  }
+  function resume(st) {
+    roundId = State.cricketRounds[st.round];
+    if (!roundId) return;
+    numIndex = st.numIndex;
+    log      = st.log;
+    show();
   }
 
   function init() {
-    document.getElementById('cm-miss').addEventListener('click', miss);
-    document.getElementById('cm-hit-s').addEventListener('click', () => hit(1));
-    document.getElementById('cm-hit-d').addEventListener('click', () => hit(2));
-    document.getElementById('cm-hit-t').addEventListener('click', () => hit(3));
-    document.getElementById('cm-next').addEventListener('click', next);
-    document.getElementById('cm-close').addEventListener('click', finish);
+    $('cm-miss').addEventListener('click', () => push(0));
+    $('cm-hit-s').addEventListener('click', () => push(1));
+    $('cm-hit-d').addEventListener('click', () => push(2));
+    $('cm-hit-t').addEventListener('click', () => push(3));
+    $('cm-undo').addEventListener('click', undo);
+    $('cm-next').addEventListener('click', next);
+    $('cm-close').addEventListener('click', finish);
   }
 
-  return { open, close, init };
+  return { open, resume, getState, init };
 })();
 
 /* ============================================================
@@ -820,6 +924,7 @@ const State = {
   cricketRounds: [],
   rotations:     [],
   formSnapshot:  '',
+  recordKind:    null,
   boardSource:   null,   // クリケット: rot / ten
   zoType:        null,   // 01: 301 / 501 / 701
 };
@@ -830,6 +935,11 @@ const State = {
 
 // 記録画面へ遷移する。当日の記録が既にある場合は編集モードへ誘導する
 function goToRecord() {
+  const draft = FormDraft.get();
+  if (draft) {
+    navigate('record', { editId: Storage.getById(draft.editId)?.id, restore: true });
+    return;
+  }
   const existing = Storage.getAll().find(r => r.date === Utils.today());
   if (existing) {
     showToast('本日の記録があります。編集モードで開きます');
@@ -850,11 +960,11 @@ function navigate(screen, opts = {}) {
   const navBtn = document.querySelector(`.nav-btn[data-screen="${screen}"]`);
   if (navBtn) navBtn.classList.add('active');
 
-  State.screen = screen;
+  if (screen !== 'record') State.screen = screen;
 
   switch (screen) {
     case 'home':     renderHome();                    break;
-    case 'record':   initRecordForm(opts.editId || null); break;
+    case 'record':   initRecordForm(opts.editId || null, opts.restore); break;
     case 'history':  renderHistory();                 break;
     case 'best':     renderBest();                    break;
     case 'ranking':  renderRanking();                 break;
@@ -909,7 +1019,7 @@ function renderHome() {
   document.getElementById('home-content').innerHTML = `
     <div class="home-top"><strong>${today}</strong><span>${last}</span></div>
     <div id="home-board"></div>
-    <button class="btn-primary btn-large" id="btn-today">今日の練習を記録する</button>
+    <button class="btn-primary btn-large" id="btn-today">${FormDraft.get() ? '入力の続きを開く' : '今日の練習を記録する'}</button>
 
     <h2 class="section-heading">今月</h2>
     <div class="figures">
@@ -988,9 +1098,9 @@ function homeZeroOneHtml(records) {
         `<button type="button" aria-pressed="${t === type}" onclick="setZoType('${t}')">${t}</button>`).join('')}</div>`
     : '';
   return homeTrendHtml({
-    games: mine, label: type ? `${type} 平均AVG` : '01 平均AVG', digits: 1, avgDigits: 1, tabs,
+    games: mine, label: type ? `${type} 3投平均` : '01 3投平均', digits: 1, avgDigits: 1, tabs,
     extra: mine.length ? ['最少投数', `${Math.min(...mine.map(g => g.darts))}<small>投</small>`] : null,
-    empty: '01ゲームを記録すると、AVGの推移が出ます',
+    empty: '01ゲームを記録すると、3投平均の推移が出ます',
   });
 }
 
@@ -1141,7 +1251,25 @@ function renderHomeReport(stats, prev) {
 /* ============================================================
    RECORD FORM
    ============================================================ */
-function initRecordForm(editId) {
+const RECORD_KIND_KEY = 'darts_record_kind_v1';
+
+// 選んだ種目の入力欄だけを出す
+function selectKind(kind) {
+  State.recordKind = kind;
+  document.querySelectorAll('[data-kind]').forEach(el => el.classList.toggle('hidden', el.dataset.kind !== kind));
+  document.querySelectorAll('[data-kind-btn]').forEach(el => el.setAttribute('aria-pressed', el.dataset.kindBtn === kind));
+}
+
+function initialKind(record) {
+  const saved = localStorage.getItem(RECORD_KIND_KEY) || 'rot';
+  if (!record) return saved;
+  const has = { rot: record.rotationPractice?.length, ten: record.cricketPractice, cu: record.countUp?.games?.length, zo: record.zeroOne?.length };
+  return has[saved] ? saved : Object.keys(has).find(k => has[k]) || saved;
+}
+
+function initRecordForm(editId, restore) {
+  // 開き直しの途中で下書きを上書きしないよう、先に画面の状態を外す
+  State.screen = null;
   Timer.reset();
   State.editId = editId;
   State.cricketRounds = [];
@@ -1182,6 +1310,10 @@ function initRecordForm(editId) {
     }
   }
   State.formSnapshot = formContents();
+  State.screen = 'record';
+  selectKind(initialKind(editId && Storage.getById(editId)));
+  document.querySelector('#screen-record .screen-content').scrollTop = 0;
+  if (restore) FormDraft.restore();
 }
 
 // 未保存の入力があるか（開いた時点の内容と比べる）
@@ -1200,7 +1332,11 @@ function hasUnsavedInput() {
 }
 
 function canLeaveForm() {
-  return !hasUnsavedInput() || confirm('保存していない入力があります。破棄して移動しますか？');
+  if (!hasUnsavedInput()) return true;
+  if (!confirm('保存していない入力があります。破棄して移動しますか？')) return false;
+  Timer.reset();
+  FormDraft.clear();
+  return true;
 }
 
 /* --- COUNT-UP --- */
@@ -1218,7 +1354,7 @@ function addCuGame(scoreVal = '') {
            readonly
            value="${Utils.esc(String(scoreVal || ''))}"
            oninput="updateCuCalc(); updateTotalCalc()"
-           onclick="NumPad.open(this, {label:'COUNT-UP スコア'})">
+           onclick="NumPad.open(this, {label:'COUNT-UP スコア', max:1440})">
     <button type="button" class="btn-remove" onclick="removeCuGame('${id}')">✕</button>
   `;
   document.getElementById('countup-games').appendChild(row);
@@ -1276,12 +1412,12 @@ function addZoGame(type = '501', avg = '') {
       ${makeOption('501','501')}
       ${makeOption('701','701')}
     </select>
-    <span class="input-label">AVG</span>
+    <span class="input-label">3投平均</span>
     <input type="text" class="input-avg" placeholder="0.0"
            readonly
            value="${Utils.esc(String(avg || ''))}"
            oninput="updateZoGame('${id}'); updateZoCalc()"
-           onclick="NumPad.open(this, {label:'アベレージ', decimal:true})">
+           onclick="NumPad.open(this, {label:'3投の平均点', decimal:true, max:180})">
     <span class="zo-est" id="zo-est-${id}">≈ - 投</span>
     <button type="button" class="btn-remove" onclick="removeZoGame('${id}')">✕</button>
   `;
@@ -1344,7 +1480,7 @@ function addCricketRound(data = {}) {
   div.id = roundId;
   div.innerHTML = `
     <div class="cricket-round-header">
-      <span class="cricket-round-label">ラウンド ${roundNum}</span>
+      <span class="cricket-round-label">${roundNum}回目</span>
       <div class="cricket-round-actions">
         <button type="button" class="btn-count-start" onclick="CricketCountMode.open('${roundId}')">▶ カウント開始</button>
         <button type="button" class="btn-remove" onclick="removeCricketRound('${roundId}')">✕</button>
@@ -1357,65 +1493,39 @@ function addCricketRound(data = {}) {
           <input type="text" id="${roundId}-${n}" placeholder="-"
                  readonly
                  value="${data[n] || ''}"
-                 data-throws="0" data-hits="0"
                  oninput="updateCricketCalc(); updateTotalCalc()"
                  onclick="NumPad.open(this, {label:'${n}'})">
-          <div class="cnt-wrap">
-            <span class="cnt-info" id="cnt-${roundId}-${n}">0投 0/10</span>
-            <div class="cnt-btns">
-              <button type="button" class="btn-cnt-miss" onclick="cricketCount('${roundId}','${n}',0)">投</button>
-              <button type="button" class="btn-cnt-s"    onclick="cricketCount('${roundId}','${n}',1)">S</button>
-              <button type="button" class="btn-cnt-d"    onclick="cricketCount('${roundId}','${n}',2)">D</button>
-              <button type="button" class="btn-cnt-t"    onclick="cricketCount('${roundId}','${n}',3)">T</button>
-            </div>
-          </div>
+          <span class="cnt-info" id="cnt-${roundId}-${n}"></span>
         </div>`).join('')}
     </div>`;
   container.appendChild(div);
   updateCricketCalc();
 }
 
-function cricketCount(roundId, num, count) {
-  const input  = document.getElementById(`${roundId}-${num}`);
-  const throws = (Number(input.dataset.throws) || 0) + 1;
-  const hits   = (Number(input.dataset.hits)   || 0) + count;
-  input.dataset.throws = throws;
-  input.dataset.hits   = hits;
-
-  const done = hits >= 10;
-  if (done && !input.value) {
-    input.value = throws;
-    updateCricketCalc();
-    updateTotalCalc();
-  }
-
-  const display = document.getElementById(`cnt-${roundId}-${num}`);
-  if (display) {
-    display.textContent = done ? `✓ ${throws}投` : `${throws}投 ${hits}/10`;
-    display.className   = `cnt-info${done ? ' cnt-info--done' : ''}`;
-  }
-}
-
 function removeCricketRound(roundId) {
   document.getElementById(roundId)?.remove();
   State.cricketRounds = State.cricketRounds.filter(id => id !== roundId);
-  document.querySelectorAll('.cricket-round').forEach((el, i) => {
-    el.querySelector('.cricket-round-label').textContent = `ラウンド ${i + 1}`;
+  document.querySelectorAll('#cricket-rounds .cricket-round').forEach((el, i) => {
+    el.querySelector('.cricket-round-label').textContent = `${i + 1}回目`;
   });
   updateCricketCalc();
   updateTotalCalc();
 }
 
-function getCricketPractice() {
-  const rounds = [];
-  document.querySelectorAll('.cricket-round').forEach(roundEl => {
+// 空欄の回も含めた入力内容
+function getCricketRounds() {
+  return State.cricketRounds.map(id => {
     const round = {};
     CRICKET_NUMS.forEach(n => {
-      const v = Number(roundEl.querySelector(`[id$="-${n}"]`)?.value);
+      const v = Number(document.getElementById(`${id}-${n}`)?.value);
       if (v > 0) round[n] = v;
     });
-    if (Object.keys(round).length) rounds.push(round);
+    return round;
   });
+}
+
+function getCricketPractice() {
+  const rounds = getCricketRounds().filter(r => Object.keys(r).length);
   return rounds.length ? rounds : null;
 }
 
@@ -1423,14 +1533,14 @@ function updateCricketCalc() {
   const cp = getCricketPractice();
   const el = document.getElementById('cricket-calc');
   if (!cp) {
-    el.innerHTML = '<span class="calc-placeholder">ラウンドを追加してください</span>';
+    el.innerHTML = '<span class="calc-placeholder">「1回分を追加」から始めてください</span>';
     return;
   }
   const totalDarts  = Calc.cricketDarts(cp);
   const totalRounds = cp.length;
   const numCount    = new Set(cp.flatMap(r => Object.keys(r))).size;
   el.innerHTML = `
-    ラウンド数: <span class="calc-value">${totalRounds}回</span>
+    回数: <span class="calc-value">${totalRounds}回</span>
     入力ナンバー: <span class="calc-value">${numCount}種</span>
     投擲数: <span class="calc-value">${totalDarts}投</span>
   `;
@@ -1449,6 +1559,15 @@ function updateTotalCalc() {
   document.getElementById('bd-zeroone').textContent = zoDarts;
   document.getElementById('bd-cricket').textContent = cpDarts;
   document.getElementById('bd-rotation').textContent = rotDarts;
+
+  const note = (kind, n, unit) => { document.getElementById(`kind-note-${kind}`).textContent = n ? `${n}${unit}` : ''; };
+  const waiting = RotDraft.all().filter(d => !State.rotations.some(s => s.id === d.id)).length;
+  note('cu',  getCuGames().length, 'ゲーム');
+  note('zo',  getZoGames().length, 'ゲーム');
+  note('ten', (getCricketPractice() || []).length, '回');
+  note('rot', State.rotations.length, '回');
+  if (waiting) document.getElementById('kind-note-rot').textContent = '途中あり';
+  FormDraft.save();
 }
 
 function renumberRows(containerId) {
@@ -1518,6 +1637,8 @@ function handleFormSubmit(e) {
     setTimeout(() => showCelebration(pbs), 600);
   }
 
+  Timer.reset();
+  FormDraft.clear();
   State.editId    = null;
   State.submitting = false;
   navigate('home');
@@ -1638,7 +1759,7 @@ function showDetail(id) {
   if (r.zeroOne?.length) {
     html += `<div class="detail-section"><h3>01ゲーム</h3>`;
     r.zeroOne.forEach((g, i) => {
-      html += detailRow(`${i+1}G: ${g.type}`, `AVG ${g.average} / ${g.darts}投`);
+      html += detailRow(`${i+1}G: ${g.type}`, `3投平均 ${g.average} / ${g.darts}投`);
     });
     html += detailRow('合計投擲数', `${Calc.zoDarts(r.zeroOne)}投`);
     html += `</div>`;
@@ -1647,10 +1768,10 @@ function showDetail(id) {
   // Cricket
   if (r.cricketPractice) {
     const rounds = Calc.cpRounds(r.cricketPractice);
-    html += `<div class="detail-section"><h3>クリケットナンバー練習</h3>`;
+    html += `<div class="detail-section"><h3>10カウント練習</h3>`;
     rounds.forEach((round, i) => {
       if (rounds.length > 1) {
-        html += `<div style="font-size:12px;color:var(--text-muted);font-weight:700;margin:10px 0 6px">ラウンド ${i + 1}</div>`;
+        html += `<div style="font-size:12px;color:var(--text-muted);font-weight:700;margin:10px 0 6px">${i + 1}回目</div>`;
       }
       html += `<div class="detail-cricket">`;
       CRICKET_NUMS.forEach(n => {
@@ -1670,7 +1791,13 @@ function showDetail(id) {
   });
 
   document.getElementById('modal-body').innerHTML = html;
-  document.getElementById('modal-edit').onclick = () => { closeModal(); navigate('record', { editId: id }); };
+  document.getElementById('modal-edit').onclick = () => {
+    const draft = FormDraft.get();
+    if (draft && draft.editId !== id && !confirm('入力途中の別の記録があります。破棄して編集しますか？')) return;
+    if (draft && draft.editId !== id) FormDraft.clear();
+    closeModal();
+    navigate('record', { editId: id, restore: Boolean(FormDraft.get()) });
+  };
   document.getElementById('modal-delete').onclick = () => openConfirm(id);
   document.getElementById('modal-close').onclick = closeModal;
   document.getElementById('modal-overlay').onclick = closeModal;
@@ -1723,7 +1850,7 @@ function renderBest() {
     </div>
 
     <div class="best-group">
-      <h3>01ゲーム 最高AVG</h3>
+      <h3>01ゲーム 最高 3投平均</h3>
       ${['301','501','701'].map(t => bestItem(t, val(b.zoAvgBests[t], '', 1))).join('')}
     </div>
 
@@ -1749,7 +1876,7 @@ function renderBest() {
       <h3>目標設定（今月）</h3>
       <p class="goals-hint">今月の平均実績と比較します</p>
       ${buildGoalItem('cuScore',  'COUNT-UP 平均スコア', 'pts', '例: 500')}
-      ${buildGoalItem('zo501Avg', '501 平均AVG',         '',    '例: 60.0')}
+      ${buildGoalItem('zo501Avg', '501 3投平均',         '',    '例: 60.0')}
       ${buildGoalItem('mDays',    '月間練習日数',         '日',  '例: 20')}
       <div class="goal-cricket-header">クリケット 平均投数目標（少ないほど達成）</div>
       <div class="goal-cricket-grid">
@@ -1881,7 +2008,7 @@ function renderMonthly() {
         <div style="margin-bottom:8px">
           <div style="font-size:13px;color:var(--text-muted);font-weight:700;margin-bottom:2px">${type}</div>
           ${detailRow('最少投数', cmp(stats.zoStats[type].minDarts, prev?.zoStats[type]?.minDarts, '投', 0, true))}
-          ${detailRow('平均AVG',  cmp(stats.zoStats[type].avgAvg,   prev?.zoStats[type]?.avgAvg,   '', 1))}
+          ${detailRow('3投平均',  cmp(stats.zoStats[type].avgAvg,   prev?.zoStats[type]?.avgAvg,   '', 1))}
         </div>`).join('')}
     </div>
 
@@ -2019,13 +2146,21 @@ function init() {
     }
   });
   document.getElementById('practice-form').addEventListener('submit', handleFormSubmit);
-  document.getElementById('add-countup-game').addEventListener('click', () => addCuGame());
-  document.getElementById('add-zeroone-game').addEventListener('click', () => addZoGame());
-  document.getElementById('add-cricket-round').addEventListener('click', () => addCricketRound());
-  document.getElementById('cancel-record').addEventListener('click', () => {
-    if (!canLeaveForm()) return;
-    navigate(State.editId ? 'history' : 'home');
+  document.getElementById('practice-form').addEventListener('input', () => FormDraft.save());
+  document.querySelectorAll('[data-kind-btn]').forEach(btn => btn.addEventListener('click', () => {
+    selectKind(btn.dataset.kindBtn);
+    localStorage.setItem(RECORD_KIND_KEY, btn.dataset.kindBtn);
+  }));
+  document.getElementById('add-countup-game').addEventListener('click', () => {
+    addCuGame();
+    document.querySelector('#countup-games .game-row:last-child .input-score').click();
   });
+  document.getElementById('add-zeroone-game').addEventListener('click', () => {
+    const types = document.querySelectorAll('#zeroone-games .input-type');
+    addZoGame(types.length ? types[types.length - 1].value : '501');   // 直前と同じ種別で始める
+    document.querySelector('#zeroone-games .game-row:last-child .input-avg').click();
+  });
+  document.getElementById('add-cricket-round').addEventListener('click', () => { addCricketRound(); updateTotalCalc(); });
 
   // Delete confirm
   document.getElementById('confirm-yes').addEventListener('click', () => {

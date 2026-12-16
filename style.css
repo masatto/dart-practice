@@ -611,12 +611,6 @@ body {
 /* ============================================================
    FORM ACTIONS
    ============================================================ */
-.form-actions {
-  padding: 4px 0 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
 
 /* ============================================================
    BUTTONS
@@ -1328,9 +1322,6 @@ body {
 /* ============================================================
    CRICKET COUNTER
    ============================================================ */
-.cnt-wrap {
-  margin-top: 5px;
-}
 
 .cnt-info {
   display: block;
@@ -1346,56 +1337,12 @@ body {
   color: var(--success);
 }
 
-.cnt-btns {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: auto auto;
-  gap: 2px;
-}
 
-.btn-cnt-miss,
-.btn-cnt-s,
-.btn-cnt-d,
-.btn-cnt-t {
-  height: 26px;
-  border-radius: var(--r-sm);
-  border: none;
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 700;
-  font-family: inherit;
-  transition: opacity 0.15s;
-  -webkit-tap-highlight-color: transparent;
-}
 
-.btn-cnt-miss:active,
-.btn-cnt-s:active,
-.btn-cnt-d:active,
-.btn-cnt-t:active { opacity: 0.65; }
 
-.btn-cnt-miss {
-  grid-column: 1 / -1;
-  background: var(--bg-card-hover);
-  color: var(--text-secondary);
-  border: 1px solid var(--border);
-}
 
-.btn-cnt-s {
-  background: rgba(255, 107, 0, 0.15);
-  color: var(--accent-light);
-  border: 1px solid rgba(255, 107, 0, 0.3);
-}
 
-.btn-cnt-d {
-  background: rgba(255, 107, 0, 0.35);
-  color: var(--accent-light);
-  border: 1px solid var(--accent);
-}
 
-.btn-cnt-t {
-  background: var(--accent);
-  color: #fff;
-}
 
 /* ============================================================
    PRACTICE TIMER
@@ -2221,3 +2168,25 @@ button { touch-action: manipulation; }
 .trend-col.top .trend-bar { background: var(--accent); }
 .trend-col.picked .trend-bar { box-shadow: 0 0 0 2px var(--bg-primary), 0 0 0 4px var(--text-primary); }
 .trend-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); margin: 8px 0 18px; }
+
+/* 記録画面：種目を選ぶ → その入力欄だけ出す → 下の保存バー */
+.form-section.hidden { display: none; }
+.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.kind { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 64px; padding: 10px 14px; text-align: left; background: var(--bg-card); border: 2px solid transparent; border-radius: var(--r-lg); color: var(--text-secondary); font-family: inherit; cursor: pointer; }
+.kind strong { font-size: 17px; }
+.kind span { font-size: 13px; color: var(--accent-light); }
+.kind span:empty { display: none; }
+.kind[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-dim); color: var(--text-primary); }
+.record-bar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--bg-primary); }
+.record-bar .total-darts { margin: 0; font-size: 34px; text-align: left; }
+.record-bar .total-unit { font-size: 14px; }
+.record-bar .btn-primary { flex: 0 1 220px; min-height: 50px; }
+#rot-start { background: var(--accent); color: var(--on-accent); }
+.cm-clock { font-family: var(--num); font-size: 20px; color: var(--text-primary); }
+.cm-footer--2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cm-footer--2 .cm-next { background: var(--bg-secondary); }
+.cm-status { font-family: inherit; }
+@media (max-height: 620px) { #count-mode .cm-number { font-size: 84px; } #count-mode .cm-body { padding: 8px; gap: 8px; } #count-mode .cm-action--hit { height: 80px; } #count-mode .cm-action--miss { height: 52px; } }
+@media (max-height: 500px) { #count-mode .cm-number { font-size: 48px; } #count-mode .cm-action--hit { height: 60px; } #count-mode .cm-status { font-size: 18px; } #count-mode .cm-header { padding: 6px 16px; } #count-mode .cm-next { padding: 10px; } }
+#rot-start { margin: 4px 0 14px; }
+#rot-list:not(:empty) { margin: 0 0 4px; }

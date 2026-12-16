@@ -231,6 +231,7 @@ const RotationMode = (() => {
   function open(session) {
     s = session;
     $('rot-mode').classList.remove('hidden');
+    KeepAwake.update();
     RotCalc.isDone(s) ? showResult() : showPlay();
   }
 
@@ -315,13 +316,14 @@ const RotationMode = (() => {
   function close() {
     s = null;
     $('rot-mode').classList.add('hidden');
+    KeepAwake.update();
     renderRotationForm();
+    updateTotalCalc();
   }
 
   function addToForm() {
     State.rotations = State.rotations.filter(x => x.id !== s.id).concat(s);
     close();
-    updateTotalCalc();
     showToast('追加しました。「保存する」で記録されます');
   }
 
@@ -367,6 +369,7 @@ function discardRotationDraft(id) {
   if (!confirm('この未保存の練習を破棄しますか？')) return;
   RotDraft.remove([id]);
   renderRotationForm();
+  updateTotalCalc();
 }
 
 function removeRotation(id) {

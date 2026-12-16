@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
   <title>BULLOG</title>
-  <link rel="stylesheet" href="style.css?v=1.7.0">
+  <link rel="stylesheet" href="style.css?v=1.8.0">
 </head>
 <body>
   <div id="app">
@@ -47,6 +47,67 @@
       <div class="screen-content">
         <form id="practice-form" novalidate>
 
+          <!-- 種目の選択 -->
+          <div class="kinds" role="group" aria-label="練習の種目">
+            <button type="button" class="kind" data-kind-btn="rot" aria-pressed="false">
+              <strong>ROTATION</strong><span id="kind-note-rot"></span>
+            </button>
+            <button type="button" class="kind" data-kind-btn="ten" aria-pressed="false">
+              <strong>10カウント</strong><span id="kind-note-ten"></span>
+            </button>
+            <button type="button" class="kind" data-kind-btn="cu" aria-pressed="false">
+              <strong>COUNT-UP</strong><span id="kind-note-cu"></span>
+            </button>
+            <button type="button" class="kind" data-kind-btn="zo" aria-pressed="false">
+              <strong>01</strong><span id="kind-note-zo"></span>
+            </button>
+          </div>
+
+          <!-- ROTATION -->
+          <div class="form-section" data-kind="rot">
+            <h2 class="section-title">ROTATION</h2>
+            <p class="section-desc">4人分を1人で順番に投げます。3投ごとに次のナンバーへ進みます</p>
+            <div id="rot-list"></div>
+            <button type="button" id="rot-start" class="btn-add">▶ 練習を開始</button>
+            <div id="rot-config"></div>
+          </div>
+
+          <!-- クリケットナンバー練習 -->
+          <div class="form-section" data-kind="ten">
+            <h2 class="section-title">10カウント練習</h2>
+            <p class="section-desc">各ナンバーで10カウント取るまでの投数を記録します。投げながら数えるなら「カウント開始」、投数が分かっていれば欄に直接入力</p>
+            <div id="cricket-rounds"></div>
+            <button type="button" id="add-cricket-round" class="btn-add">＋ 1回分を追加</button>
+            <div class="auto-calc" id="cricket-calc">
+              <span class="calc-placeholder">「1回分を追加」から始めてください</span>
+            </div>
+          </div>
+
+          <!-- COUNT-UP -->
+          <div class="form-section" data-kind="cu">
+            <h2 class="section-title">
+              <span>COUNT-UP</span>
+              <span class="section-badge">1ゲーム＝24投</span>
+            </h2>
+            <p class="section-desc">1ゲームごとのスコアを入力します</p>
+            <div id="countup-games"></div>
+            <button type="button" id="add-countup-game" class="btn-add">＋ COUNT-UPを追加</button>
+            <div class="auto-calc" id="countup-calc">
+              <span class="calc-placeholder">ゲームを追加してください</span>
+            </div>
+          </div>
+
+          <!-- 01 -->
+          <div class="form-section" data-kind="zo">
+            <h2 class="section-title">01ゲーム</h2>
+            <p class="section-desc">種別と、1ラウンド（3投）の平均点を入力します。投数は自動で計算されます</p>
+            <div id="zeroone-games"></div>
+            <button type="button" id="add-zeroone-game" class="btn-add">＋ 01ゲームを追加</button>
+            <div class="auto-calc" id="zeroone-calc">
+              <span class="calc-placeholder">ゲームを追加してください</span>
+            </div>
+          </div>
+
           <!-- 基本情報 -->
           <div class="form-section">
             <h2 class="section-title">基本情報</h2>
@@ -66,56 +127,10 @@
             </div>
           </div>
 
-          <!-- COUNT-UP -->
-          <div class="form-section">
-            <h2 class="section-title">
-              <span>COUNT-UP</span>
-              <span class="section-badge">1ゲーム＝24投</span>
-            </h2>
-            <p class="section-desc">ゲームのスコアを1件ずつ追加してください</p>
-            <div id="countup-games"></div>
-            <button type="button" id="add-countup-game" class="btn-add">＋ COUNT-UPを追加</button>
-            <div class="auto-calc" id="countup-calc">
-              <span class="calc-placeholder">ゲームを追加してください</span>
-            </div>
-          </div>
-
-          <!-- 01 -->
-          <div class="form-section">
-            <h2 class="section-title">01ゲーム</h2>
-            <p class="section-desc">種別とAVGを入力 — 投数は自動で計算されます</p>
-            <div id="zeroone-games"></div>
-            <button type="button" id="add-zeroone-game" class="btn-add">＋ 01ゲームを追加</button>
-            <div class="auto-calc" id="zeroone-calc">
-              <span class="calc-placeholder">ゲームを追加してください</span>
-            </div>
-          </div>
-
-          <!-- クリケットナンバー練習 -->
-          <div class="form-section">
-            <h2 class="section-title">クリケットナンバー練習</h2>
-            <p class="section-desc">投・入ボタンで練習しながらカウント → 10入ったら自動入力。または終了後に投数を直接入力</p>
-            <div id="cricket-rounds"></div>
-            <button type="button" id="add-cricket-round" class="btn-add">＋ ラウンドを追加</button>
-            <div class="auto-calc" id="cricket-calc">
-              <span class="calc-placeholder">ラウンドを追加してください</span>
-            </div>
-          </div>
-
-          <!-- ROTATION -->
-          <div class="form-section">
-            <h2 class="section-title">ROTATION</h2>
-            <p class="section-desc">4人分を1人で順番に投げます。3投ごとに次のナンバーへ進みます</p>
-            <div id="rot-config"></div>
-            <button type="button" id="rot-start" class="btn-add">▶ 練習を開始</button>
-            <div id="rot-list"></div>
-          </div>
-
           <!-- 総投擲数 -->
-          <div class="form-section total-section">
-            <h2 class="section-title">総投擲数（自動計算）</h2>
+          <div class="form-section">
+            <h2 class="section-title">投擲数の内訳</h2>
             <div id="total-calc">
-              <div class="total-darts">0<span class="total-unit"> 投</span></div>
               <div class="total-breakdown total-breakdown--4">
                 <div class="breakdown-item">
                   <div class="b-label">COUNT-UP</div>
@@ -126,7 +141,7 @@
                   <div class="b-value" id="bd-zeroone">0</div>
                 </div>
                 <div class="breakdown-item">
-                  <div class="b-label">クリケット</div>
+                  <div class="b-label">10カウント</div>
                   <div class="b-value" id="bd-cricket">0</div>
                 </div>
                 <div class="breakdown-item">
@@ -137,13 +152,11 @@
             </div>
           </div>
 
-          <!-- ボタン -->
-          <div class="form-actions">
-            <button type="submit" class="btn-primary btn-large">保存する</button>
-            <button type="button" id="cancel-record" class="btn-secondary btn-large">キャンセル</button>
-          </div>
-
         </form>
+      </div>
+      <div class="record-bar">
+        <div class="total-darts">0<span class="total-unit"> 投</span></div>
+        <button type="submit" form="practice-form" class="btn-primary" id="save-record">保存する</button>
       </div>
     </section>
 
@@ -268,6 +281,7 @@
   <div id="count-mode" class="count-mode hidden">
     <div class="cm-header">
       <button class="cm-close" id="cm-close">✕ 終了</button>
+      <div class="cm-clock" aria-label="経過時間"></div>
       <div class="cm-progress" id="cm-progress"></div>
     </div>
     <div class="cm-body">
@@ -275,15 +289,16 @@
       <div class="cm-status" id="cm-status"></div>
     </div>
     <div class="cm-actions">
-      <button class="cm-action cm-action--miss" id="cm-miss">投<small>ミス</small></button>
+      <button class="cm-action cm-action--miss" id="cm-miss">ミス</button>
       <div class="cm-hit-grid">
         <button class="cm-action cm-action--hit" id="cm-hit-s">S<small>シングル</small></button>
         <button class="cm-action cm-action--hit" id="cm-hit-d">D<small>ダブル</small></button>
         <button class="cm-action cm-action--hit" id="cm-hit-t">T<small>トリプル</small></button>
       </div>
     </div>
-    <div class="cm-footer">
-      <button class="cm-next" id="cm-next">次のナンバーへ →</button>
+    <div class="cm-footer cm-footer--2">
+      <button class="cm-next" id="cm-undo">↩ 1投戻す</button>
+      <button class="cm-next" id="cm-next"></button>
     </div>
   </div>
 
@@ -291,6 +306,7 @@
   <div id="rot-mode" class="count-mode hidden">
     <div class="cm-header">
       <button class="cm-close" id="rot-close">✕ 終了</button>
+      <div class="cm-clock" aria-label="経過時間"></div>
       <div class="cm-progress" id="rot-progress"></div>
     </div>
     <div id="rot-play">
@@ -324,7 +340,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
-  <script src="rotation.js?v=1.7.0"></script>
-  <script src="app.js?v=1.7.0"></script>
+  <script src="rotation.js?v=1.8.0"></script>
+  <script src="app.js?v=1.8.0"></script>
 </body>
 </html>
