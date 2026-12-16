@@ -333,7 +333,7 @@ function buildGoalProgress(key, goalVal) {
     <div class="goal-bar-wrap">
       <div class="goal-bar${achieved ? ' goal-bar--done' : ''}" style="width:${pct.toFixed(1)}%"></div>
     </div>
-    <span class="goal-pct">${achieved ? '🎉 ' : ''}${fmt(current)} / 目標 ${fmt(goalVal)}</span>`;
+    <span class="goal-pct">${achieved ? '達成 ' : ''}${fmt(current)} / 目標 ${fmt(goalVal)}</span>`;
 }
 
 function buildCricketGoalItem(n) {
@@ -820,6 +820,8 @@ const State = {
   cricketRounds: [],
   rotations:     [],
   formSnapshot:  '',
+  boardSource:   null,   // クリケット: rot / ten
+  zoType:        null,   // 01: 301 / 501 / 701
 };
 
 /* ============================================================
@@ -887,114 +889,231 @@ function showCelebration(details) {
 function renderHome() {
   const records = Storage.getAll();
   const ym = Utils.currentYM();
-  const thisMonth = records.filter(r => Utils.yearMonth(r.date) === ym);
 
-  const days    = new Set(thisMonth.map(r => r.date)).size;
-  const minutes = thisMonth.reduce((s, r) => s + (Number(r.practiceMinutes) || 0), 0);
-  const darts   = thisMonth.reduce((s, r) => s + Calc.totalDarts(r), 0);
-  const lastRec = records[0];
+  const stats  = Calc.monthlyStats(records, ym);
+  const prev   = Calc.monthlyStats(records, Utils.prevYM(ym));
+  const bests  = Calc.allBests(records);
+  const now    = new Date();
+  const today  = `${now.getMonth() + 1}月${now.getDate()}日（${'日月火水木金土'[now.getDay()]}）`;
+  const last   = records[0] ? `前回の練習 ${Utils.formatDateShort(records[0].date)}` : '最初の練習を記録しましょう';
 
-  const allCuBest = (() => {
-    const s = records.flatMap(r => (r.countUp?.games || []).map(g => Number(g.score) || 0));
-    return s.length ? Math.max(...s) : null;
-  })();
+  const figure = (label, value, unit, note = '') => `
+    <div class="figure">
+      <div class="figure-label">${label}</div>
+      <div class="figure-value">${value ?? '-'}${value === null ? '' : `<small>${unit}</small>`}</div>
+      ${note ? `<div class="figure-note">${note}</div>` : ''}
+    </div>`;
+  const prevNote = v => (prev ? `前月 ${v.toLocaleString()}` : '');
+  const report = renderHomeReport(stats, prev);
 
-  const best501 = (() => {
-    const g = records.flatMap(r => (r.zeroOne || []).filter(z => z.type === '501').map(z => Number(z.darts)));
-    return g.length ? Math.min(...g) : null;
-  })();
+  document.getElementById('home-content').innerHTML = `
+    <div class="home-top"><strong>${today}</strong><span>${last}</span></div>
+    <div id="home-board"></div>
+    <button class="btn-primary btn-large" id="btn-today">今日の練習を記録する</button>
 
-  const cricketAvg = Calc.cricketAverages(thisMonth);
-  const weakTop3 = CRICKET_NUMS
-    .filter(n => cricketAvg[n] !== null)
-    .sort((a, b) => cricketAvg[b] - cricketAvg[a])
-    .slice(0, 3);
-
-  const rotBy   = RotCalc.byNum(RotCalc.sessions(thisMonth));
-  const rotWeak = CRICKET_NUMS
-    .filter(n => rotBy[n])
-    .sort((a, b) => RotCalc.mpr(rotBy[a]) - RotCalc.mpr(rotBy[b]))
-    .slice(0, 3);
-
-  const now = new Date();
-  const dateLabel = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（${['日','月','火','水','木','金','土'][now.getDay()]}）`;
-
-  const el = document.getElementById('home-content');
-  el.innerHTML = `
-    <div class="home-hero">
-      <div class="hero-date">${dateLabel}</div>
-      <div class="hero-greeting">今日も練習しましょう！</div>
-      <button class="btn-record-today" id="btn-today">今日の練習を記録する</button>
+    <h2 class="section-heading">今月</h2>
+    <div class="figures">
+      ${figure('練習日数', stats?.days ?? 0, '日', prevNote(prev?.days))}
+      ${figure('練習時間', stats?.totalMinutes ?? 0, '分', prevNote(prev?.totalMinutes))}
+      ${figure('総投擲数', (stats?.totalDarts ?? 0).toLocaleString(), '投', prevNote(prev?.totalDarts))}
     </div>
+    ${report ? `<div class="home-report">${report}</div>` : ''}
 
-    <div class="section-heading">今月の記録</div>
-    <div class="card-grid">
-      <div class="stat-card">
-        <div class="stat-label">練習日数</div>
-        <div class="stat-value">${days}<span class="stat-unit">日</span></div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">練習時間</div>
-        <div class="stat-value">${minutes}<span class="stat-unit">分</span></div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">総投擲数</div>
-        <div class="stat-value">${darts.toLocaleString()}<span class="stat-unit">投</span></div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">直近の練習</div>
-        <div class="stat-value" style="font-size:20px">${lastRec ? Utils.formatDateShort(lastRec.date) : '-'}</div>
-      </div>
+    <h2 class="section-heading">自己ベスト</h2>
+    <div class="figures">
+      ${figure('COUNT-UP', bests.cuBest, '')}
+      ${figure('501 最少', bests.zoBests['501'], '投')}
+      ${figure('ROTATION', bests.rotBests.total === null ? null : rotFmt(bests.rotBests.total), '')}
     </div>
-
-    <div class="section-heading">自己ベスト</div>
-    <div class="card-grid">
-      <div class="stat-card">
-        <div class="stat-label">COUNT-UP 最高</div>
-        <div class="stat-value">${allCuBest !== null ? allCuBest : '-'}<span class="stat-unit">${allCuBest !== null ? 'pts' : ''}</span></div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">501 最少投数</div>
-        <div class="stat-value">${best501 !== null ? best501 : '-'}<span class="stat-unit">${best501 !== null ? '投' : ''}</span></div>
-      </div>
-    </div>
-
-    <div class="section-heading">今月の苦手ナンバー TOP3</div>
-    <div class="card">
-      ${weakTop3.length === 0
-        ? '<div class="empty-state" style="padding:24px"><div class="empty-icon">🎯</div><p>データがまだありません</p></div>'
-        : weakTop3.map((n, i) => `
-            <div class="rank-row">
-              <div class="rank-num r${i+1}">${i+1}位</div>
-              <div class="rank-name">${n}</div>
-              <div class="rank-score">平均 ${cricketAvg[n].toFixed(1)}投</div>
-            </div>`).join('')}
-    </div>
-
-    ${rotWeak.length ? `
-      <div class="section-heading">ROTATION 今月の苦手ナンバー TOP3</div>
-      <div class="card">
-        ${rotWeak.map((n, i) => `
-          <div class="rank-row">
-            <div class="rank-num r${i+1}">${i+1}位</div>
-            <div class="rank-name">${n}</div>
-            <div class="rank-score">MPR ${rotFmt(RotCalc.mpr(rotBy[n]))}</div>
-          </div>`).join('')}
-      </div>` : ''}
-
-    <div class="section-heading">今月の簡易レポート</div>
-    <div class="card">${renderHomeReport(records, ym)}</div>
   `;
 
+  renderHomeView();
   document.getElementById('btn-today').addEventListener('click', () => goToRecord());
 }
 
-function renderHomeReport(records, ym) {
-  const stats = Calc.monthlyStats(records, ym);
-  if (!stats) return '<p style="color:var(--text-muted);font-size:14px">今月の記録はまだありません</p>';
+/* --- ホーム上部。クリケット / COUNT-UP / 01 を切り替える --- */
+const HOME_VIEW_KEY = 'darts_home_view_v1';
+const HOME_VIEWS = {
+  cricket: { label: 'クリケット', played: r => r.rotationPractice?.length || r.cricketPractice },
+  cu:      { label: 'COUNT-UP',   played: r => r.countUp?.games?.length },
+  zo:      { label: '01',         played: r => r.zeroOne?.length },
+};
 
-  const prevYM = Utils.prevYM(ym);
-  const prev   = Calc.monthlyStats(records, prevYM);
+// 前回選んだ種目。まだ選んでいなければ、最後に練習した種目
+function homeView() {
+  const saved = localStorage.getItem(HOME_VIEW_KEY);
+  if (HOME_VIEWS[saved]) return saved;
+  for (const r of Storage.getAll()) {
+    const v = Object.keys(HOME_VIEWS).find(k => HOME_VIEWS[k].played(r));
+    if (v) return v;
+  }
+  return 'cricket';
+}
+
+function setHomeView(v) {
+  localStorage.setItem(HOME_VIEW_KEY, v);
+  renderHomeView();
+}
+
+function renderHomeView() {
+  const records = Storage.getAll();
+  const view = homeView();
+  const body = {
+    cricket: () => homeBoardHtml(records.filter(r => Utils.yearMonth(r.date) === Utils.currentYM())),
+    cu:      () => homeCountUpHtml(records),
+    zo:      () => homeZeroOneHtml(records),
+  }[view]();
+  document.getElementById('home-board').innerHTML = `
+    <div class="period-tabs home-tabs">
+      ${Object.entries(HOME_VIEWS).map(([k, v]) =>
+        `<button type="button" class="period-tab ${k === view ? 'active' : ''}" aria-pressed="${k === view}" onclick="setHomeView('${k}')">${v.label}</button>`).join('')}
+    </div>${body}`;
+}
+
+function homeCountUpHtml(records) {
+  return homeTrendHtml({
+    games: [...records].reverse().flatMap(r => (r.countUp?.games || []).map(g => ({ date: r.date, value: Number(g.score) || 0 }))),
+    label: 'COUNT-UP 平均スコア', digits: 0, avgDigits: 1,
+    empty: 'COUNT-UPを記録すると、スコアの推移が出ます',
+  });
+}
+
+function homeZeroOneHtml(records) {
+  const games = [...records].reverse().flatMap(r => (r.zeroOne || []).map(g => ({ type: g.type, date: r.date, value: Number(g.average) || 0, darts: Number(g.darts) })));
+  const types = ['301', '501', '701'].filter(t => games.some(g => g.type === t));
+  const type  = types.includes(State.zoType) ? State.zoType : games[games.length - 1]?.type;
+  const mine  = games.filter(g => g.type === type);
+  const tabs  = types.length > 1
+    ? `<div class="board-tabs">${types.map(t =>
+        `<button type="button" aria-pressed="${t === type}" onclick="setZoType('${t}')">${t}</button>`).join('')}</div>`
+    : '';
+  return homeTrendHtml({
+    games: mine, label: type ? `${type} 平均AVG` : '01 平均AVG', digits: 1, avgDigits: 1, tabs,
+    extra: mine.length ? ['最少投数', `${Math.min(...mine.map(g => g.darts))}<small>投</small>`] : null,
+    empty: '01ゲームを記録すると、AVGの推移が出ます',
+  });
+}
+
+function setZoType(t) {
+  State.zoType = t;
+  renderHomeView();
+}
+
+// 今月の平均を大きく出し、その下に直近10ゲームの棒グラフを並べる
+function homeTrendHtml({ games, label, digits, avgDigits, tabs = '', extra = null, empty }) {
+  const head = `<div class="board-head"><span>今月の${label}</span>${tabs}</div>`;
+  if (!games.length) return `${head}<p class="board-empty">${empty}</p>`;
+
+  const ym     = Utils.currentYM();
+  const avgOf  = m => Utils.avg(games.filter(g => Utils.yearMonth(g.date) === m).map(g => g.value));
+  const cur    = avgOf(ym), prev = avgOf(Utils.prevYM(ym));
+  const best   = Math.max(...games.map(g => g.value));
+  const recent = games.slice(-10);
+  const top    = Math.max(...recent.map(g => g.value));
+  const topAt  = recent.findIndex(g => g.value === top);
+  const span   = recent.length > 1 ? `直近${recent.length}ゲーム` : '直近のゲーム';
+
+  return `${head}
+    <div class="trend-head">
+      <div class="trend-main">${cur === null ? '-' : cur.toFixed(avgDigits)}<small>${prev === null ? '' : `前月 ${prev.toFixed(avgDigits)}`}</small></div>
+      <div class="figure"><div class="figure-label">自己ベスト</div><div class="trend-sub">${best.toFixed(digits)}</div></div>
+      ${extra ? `<div class="figure"><div class="figure-label">${extra[0]}</div><div class="trend-sub">${extra[1]}</div></div>` : ''}
+    </div>
+    <div class="trend-bars">
+      ${recent.map((g, i) => {
+        const v = g.value.toFixed(digits);
+        const text = `${Utils.formatDateShort(g.date)}　${v}`;
+        return `<button type="button" class="trend-col ${i === topAt ? 'top' : ''}" aria-label="${text}" data-text="${text}" onclick="showTrendValue(this)">
+          <span class="trend-val">${i === topAt || i === recent.length - 1 ? v : ''}</span>
+          <span class="trend-bar" style="height:${top ? (g.value / top * 100).toFixed(1) : 0}%"></span>
+        </button>`;
+      }).join('')}
+    </div>
+    <div class="trend-foot"><span>${span}（右が最新）</span><span id="trend-readout" aria-live="polite">棒をタップで日付とスコア</span></div>`;
+}
+
+function showTrendValue(btn) {
+  document.querySelectorAll('.trend-col').forEach(b => b.classList.toggle('picked', b === btn));
+  document.getElementById('trend-readout').textContent = btn.dataset.text;
+}
+
+/* --- ホームのボード。実際の配列の上で、クリケットナンバーを成績のよい順に明るくする --- */
+const BOARD_ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+
+function homeBoardHtml(records) {
+  const by  = RotCalc.byNum(RotCalc.sessions(records));
+  const avg = Calc.cricketAverages(records);
+  const sources = {
+    rot: { label: 'ROTATION', unit: 'MPR', digits: 2, higher: true,
+           val: n => RotCalc.mpr(by[n]) },
+    ten: { label: '10カウント', unit: '平均投数', digits: 1, higher: false,
+           val: n => avg[n] },
+  };
+  const usable = Object.keys(sources).filter(k => CRICKET_NUMS.some(n => sources[k].val(n) !== null));
+  const key    = usable.includes(State.boardSource) ? State.boardSource : usable[0];
+  const src    = sources[key] || sources.rot;
+
+  const nums  = CRICKET_NUMS.filter(n => src.val(n) !== null);
+  const score = n => (src.higher ? 1 : -1) * src.val(n);
+  const lo    = Math.min(...nums.map(score)), hi = Math.max(...nums.map(score));
+  const level = n => (hi > lo ? (score(n) - lo) / (hi - lo) : 1);   // 0=苦手 1=得意
+  const mix   = t => `rgb(${[[66, 255], [38, 112], [24, 26]].map(([a, b]) => Math.round(a + (b - a) * t)).join(',')})`;
+  const has   = n => nums.includes(n);
+
+  const C = 160;
+  const pt = (r, deg) => {
+    const a = deg * Math.PI / 180;
+    return `${(C + r * Math.sin(a)).toFixed(1)} ${(C - r * Math.cos(a)).toFixed(1)}`;
+  };
+  const ring = (i, r0, r1) =>
+    `M${pt(r0, i * 18 - 9)}L${pt(r1, i * 18 - 9)}A${r1} ${r1} 0 0 1 ${pt(r1, i * 18 + 9)}L${pt(r0, i * 18 + 9)}A${r0} ${r0} 0 0 0 ${pt(r0, i * 18 - 9)}Z`;
+  const text = (r, deg, str, cls, dark) => {
+    const [x, y] = pt(r, deg).split(' ');
+    return `<text x="${x}" y="${y}" class="${cls}${dark ? ' on-light' : ''}">${str}</text>`;
+  };
+
+  let svg = '';
+  BOARD_ORDER.forEach((num, i) => {
+    const n   = String(num);
+    const lit = has(n);
+    const bed = lit ? mix(level(n)) : (i % 2 ? '#121214' : '#1c1c1f');
+    const thin = lit ? mix(Math.min(1, level(n) + 0.18)) : (i % 2 ? '#1f1f23' : '#2a2a2f');
+    svg += `<path d="${ring(i, 33, 132)}" fill="${bed}"/><path d="${ring(i, 72, 80)}${ring(i, 124, 132)}" fill="${thin}"/>`;
+    svg += text(147, i * 18, n, CRICKET_NUMS.includes(n) ? 'bd-num bd-num--on' : 'bd-num');
+    if (lit) svg += text(102, i * 18, src.val(n).toFixed(src.digits), 'bd-val', level(n) > 0.45);
+  });
+  const bull = has('Bull');
+  svg += `<circle cx="${C}" cy="${C}" r="32" fill="${bull ? mix(level('Bull')) : '#1c1c1f'}"/>`;
+  svg += text(0, 0, bull ? src.val('Bull').toFixed(src.digits) : 'Bull', 'bd-val', bull && level('Bull') > 0.45);
+
+  const sorted = [...nums].sort((a, b) => score(b) - score(a));
+  const caption = nums.length
+    ? `<dl class="board-key">
+         <div><dt>得意</dt><dd>${sorted[0]}</dd></div>
+         <div><dt>苦手</dt><dd>${sorted.slice(Math.max(Math.ceil(sorted.length / 2), sorted.length - 3)).reverse().join('<i></i>') || '-'}</dd></div>
+       </dl>`
+    : '<p class="board-empty">クリケットの練習を記録すると、得意なナンバーほど明るく光ります</p>';
+  const tabs = usable.length > 1
+    ? `<div class="board-tabs">${usable.map(k =>
+        `<button type="button" aria-pressed="${k === key}" onclick="setBoardSource('${k}')">${sources[k].label}</button>`).join('')}</div>`
+    : '';
+
+  return `
+    <div class="board-head">
+      <span>今月の${src.label} ${src.unit}</span>${tabs}
+    </div>
+    <svg class="board" viewBox="0 0 320 320" role="img"
+         aria-label="${sorted.map(n => `${n} ${src.val(n).toFixed(src.digits)}`).join('、') || 'まだ記録がありません'}">${svg}</svg>
+    ${caption}`;
+}
+
+function setBoardSource(k) {
+  State.boardSource = k;
+  renderHomeView();
+}
+
+function renderHomeReport(stats, prev) {
+  if (!stats) return '';
 
   const row = (label, cur, prevVal, unit = '', fixed = 0, lowerBetter = false) => {
     if (cur === null || cur === undefined) return '';
@@ -1012,12 +1131,11 @@ function renderHomeReport(records, ym) {
   };
 
   return `
-    ${row('練習日数',   stats.days,         prev?.days,         '日')}
-    ${row('総投擲数',   stats.totalDarts,   prev?.totalDarts,   '投')}
     ${row('COUNT-UP最高', stats.cuBest,    prev?.cuBest,        'pts')}
     ${row('ROTATION MPR', RotCalc.mpr(stats.rotTotal), prev ? RotCalc.mpr(prev.rotTotal) : null, '', 2)}
-    ${row('501最少投数', stats.zoStats['501'].minDarts, prev?.zoStats['501']?.minDarts, '投', 0, true)}
-  `;
+    ${['301', '501', '701'].map(t =>
+      row(`${t} 最少投数`, stats.zoStats[t].minDarts, prev?.zoStats[t]?.minDarts, '投', 0, true)).join('')}
+  `.trim();
 }
 
 /* ============================================================
@@ -1436,7 +1554,7 @@ function renderHistory() {
   const el = document.getElementById('history-content');
 
   if (!records.length) {
-    el.innerHTML = `<div class="empty-state"><div class="empty-icon">📝</div><p>練習記録がまだありません<br>ホームから記録を追加してください</p></div>`;
+    el.innerHTML = `<div class="empty-state"><p>練習記録がまだありません<br>ホームから記録を追加してください</p></div>`;
     return;
   }
 
@@ -1457,18 +1575,18 @@ function renderHistory() {
       const zoMin   = r.zeroOne?.length ? Math.min(...r.zeroOne.map(g => Number(g.darts))) : null;
 
       const stats = [
-        r.practiceMinutes ? `⏱ <strong>${Utils.formatMinutes(r.practiceMinutes)}</strong>` : '',
-        total > 0         ? `🎯 <strong>${total.toLocaleString()}投</strong>` : '',
+        r.practiceMinutes ? `<strong>${Utils.formatMinutes(r.practiceMinutes)}</strong>` : '',
+        total > 0         ? `<strong>${total.toLocaleString()}投</strong>` : '',
         cuBest !== null   ? `C-UP <strong>${cuBest}pts</strong>` : '',
         zoMin  !== null   ? `01 <strong>${zoMin}投</strong>` : '',
         r.rotationPractice?.length ? `ROTATION <strong>${rotFmt(RotCalc.mpr(RotCalc.total(r.rotationPractice)))}</strong>` : '',
-      ].filter(Boolean).join('　');
+      ].filter(Boolean).map(s => `<span>${s}</span>`).join('');
 
       html += `
         <div class="history-item" onclick="showDetail('${r.id}')">
           <div class="history-date">${Utils.formatDate(r.date)}</div>
           <div class="history-stats">${stats || '<span style="color:var(--text-muted)">記録なし</span>'}</div>
-          ${r.memo ? `<div class="history-memo">💬 ${Utils.esc(r.memo)}</div>` : ''}
+          ${r.memo ? `<div class="history-memo">${Utils.esc(r.memo)}</div>` : ''}
         </div>`;
     });
   });
@@ -1600,22 +1718,22 @@ function renderBest() {
     </div>
 
     <div class="best-group">
-      <h3>01ゲーム — 最少投数</h3>
+      <h3>01ゲーム 最少投数</h3>
       ${['301','501','701'].map(t => bestItem(t, val(b.zoBests[t], '投'))).join('')}
     </div>
 
     <div class="best-group">
-      <h3>01ゲーム — 最高AVG</h3>
+      <h3>01ゲーム 最高AVG</h3>
       ${['301','501','701'].map(t => bestItem(t, val(b.zoAvgBests[t], '', 1))).join('')}
     </div>
 
     <div class="best-group">
-      <h3>クリケット — 10カウント最少投数</h3>
+      <h3>クリケット 10カウント最少投数</h3>
       ${CRICKET_NUMS.map(n => bestItem(n, val(b.cricketBests[n], '投'))).join('')}
     </div>
 
     <div class="best-group">
-      <h3>ROTATION — 最高MPR（完走した練習）</h3>
+      <h3>ROTATION 最高MPR（完走した練習）</h3>
       ${bestItem('全体', val(b.rotBests.total, '', 2))}
       ${CRICKET_NUMS.map(n => bestItem(n, val(b.rotBests[n], '', 2))).join('')}
     </div>
@@ -1628,7 +1746,7 @@ function renderBest() {
     </div>
 
     <div class="best-group goals-group">
-      <h3>🎯 目標設定（今月）</h3>
+      <h3>目標設定（今月）</h3>
       <p class="goals-hint">今月の平均実績と比較します</p>
       ${buildGoalItem('cuScore',  'COUNT-UP 平均スコア', 'pts', '例: 500')}
       ${buildGoalItem('zo501Avg', '501 平均AVG',         '',    '例: 60.0')}
@@ -1682,25 +1800,23 @@ function renderRankingBody() {
 
   if (!hasData.length) {
     if (rotHtml) return rotHtml;
-    return '<div class="empty-state"><div class="empty-icon">🎯</div><p>この期間のデータがありません</p></div>';
+    return '<div class="empty-state"><p>この期間のデータがありません</p></div>';
   }
 
-  const worst  = [...hasData].sort((a, b) => avgs[b] - avgs[a]);
-  const best   = [...hasData].sort((a, b) => avgs[a] - avgs[b]);
+  const order = [...hasData].sort((a, b) => avgs[a] - avgs[b]);
+  const max   = Math.max(...order.map(n => avgs[n]));
 
-  const table = (title, arr) => `
+  return `
     <div class="rank-table">
-      <div class="rank-table-title">${title}</div>
-      ${arr.map((n, i) => `
+      <div class="rank-table-title">10カウント 平均投数（少ないほど得意）</div>
+      ${order.map((n, i) => `
         <div class="rank-row">
-          <div class="rank-num r${i+1}">${i+1}位</div>
+          <div class="rank-num r${i + 1}">${i + 1}</div>
           <div class="rank-name">${n}</div>
-          <div class="rank-score">平均 ${avgs[n].toFixed(1)}投</div>
+          <div class="rank-bar"><span style="width:${(avgs[n] / max * 100).toFixed(1)}%"></span></div>
+          <div class="rank-score">${avgs[n].toFixed(1)}<small>投</small></div>
         </div>`).join('')}
-    </div>`;
-
-  return table('苦手ランキング — 投数が多い順', worst) +
-         table('得意ランキング — 投数が少ない順', best) + rotHtml;
+    </div>` + rotHtml;
 }
 
 /* ============================================================
@@ -1736,7 +1852,7 @@ function renderMonthly() {
     </div>`;
 
   if (!stats) {
-    html += `<div class="empty-state"><div class="empty-icon">📅</div><p>この月の記録はありません</p></div>`;
+    html += `<div class="empty-state"><p>この月の記録はありません</p></div>`;
     el.innerHTML = html;
     return;
   }
@@ -1775,8 +1891,8 @@ function renderMonthly() {
         ? detailRow(n, cmp(stats.cricketAvg[n], prev?.cricketAvg?.[n], '投', 1, true))
         : ''
       ).join('')}
-      ${mostImproved ? `<div class="highlight-box highlight-good">✨ 最も改善したナンバー: <strong>${mostImproved.n}</strong>（${mostImproved.diff.toFixed(1)}投改善）</div>` : ''}
-      ${worstNum ? `<div class="highlight-box highlight-bad" style="margin-top:8px">⚠️ 最も苦手だったナンバー: <strong>${worstNum}</strong>（平均 ${stats.cricketAvg[worstNum].toFixed(1)}投）</div>` : ''}
+      ${mostImproved ? `<div class="highlight-box highlight-good">最も改善したナンバー: <strong>${mostImproved.n}</strong>（${mostImproved.diff.toFixed(1)}投改善）</div>` : ''}
+      ${worstNum ? `<div class="highlight-box highlight-bad" style="margin-top:8px">最も苦手だったナンバー: <strong>${worstNum}</strong>（平均 ${stats.cricketAvg[worstNum].toFixed(1)}投）</div>` : ''}
     </div>
   `;
 

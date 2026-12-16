@@ -2,12 +2,17 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="theme-color" content="#0d0d0d">
-  <title>ダーツ練習記録</title>
-  <link rel="stylesheet" href="style.css?v=1.6.2">
+  <meta name="apple-mobile-web-app-title" content="BULLOG">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <title>BULLOG</title>
+  <link rel="stylesheet" href="style.css?v=1.7.0">
 </head>
 <body>
   <div id="app">
@@ -15,7 +20,8 @@
     <!-- ホーム画面 -->
     <section id="screen-home" class="screen active">
       <header class="screen-header">
-        <h1>ダーツ練習記録</h1>
+        <img src="icon.svg" alt="" class="brand-mark">
+        <h1 class="brand">BULLOG</h1>
       </header>
       <div id="sync-bar" class="sync-bar hidden">
         <span id="sync-status-text" class="sync-status-text">Googleアカウントで同期</span>
@@ -27,7 +33,7 @@
     <!-- 練習記録画面 -->
     <section id="screen-record" class="screen">
       <header class="screen-header">
-        <button class="header-back" id="record-back">◀</button>
+        <button class="header-back" id="record-back" aria-label="戻る">◀</button>
         <h1 id="record-title">練習を記録する</h1>
       </header>
       <!-- タイマー -->
@@ -63,7 +69,7 @@
           <!-- COUNT-UP -->
           <div class="form-section">
             <h2 class="section-title">
-              <span>🎯 COUNT-UP</span>
+              <span>COUNT-UP</span>
               <span class="section-badge">1ゲーム＝24投</span>
             </h2>
             <p class="section-desc">ゲームのスコアを1件ずつ追加してください</p>
@@ -76,7 +82,7 @@
 
           <!-- 01 -->
           <div class="form-section">
-            <h2 class="section-title">🎮 01ゲーム</h2>
+            <h2 class="section-title">01ゲーム</h2>
             <p class="section-desc">種別とAVGを入力 — 投数は自動で計算されます</p>
             <div id="zeroone-games"></div>
             <button type="button" id="add-zeroone-game" class="btn-add">＋ 01ゲームを追加</button>
@@ -87,7 +93,7 @@
 
           <!-- クリケットナンバー練習 -->
           <div class="form-section">
-            <h2 class="section-title">🏏 クリケットナンバー練習</h2>
+            <h2 class="section-title">クリケットナンバー練習</h2>
             <p class="section-desc">投・入ボタンで練習しながらカウント → 10入ったら自動入力。または終了後に投数を直接入力</p>
             <div id="cricket-rounds"></div>
             <button type="button" id="add-cricket-round" class="btn-add">＋ ラウンドを追加</button>
@@ -98,7 +104,7 @@
 
           <!-- ROTATION -->
           <div class="form-section">
-            <h2 class="section-title">🔄 ROTATION</h2>
+            <h2 class="section-title">ROTATION</h2>
             <p class="section-desc">4人分を1人で順番に投げます。3投ごとに次のナンバーへ進みます</p>
             <div id="rot-config"></div>
             <button type="button" id="rot-start" class="btn-add">▶ 練習を開始</button>
@@ -160,7 +166,7 @@
     <!-- クリケットランキング画面 -->
     <section id="screen-ranking" class="screen">
       <header class="screen-header">
-        <h1>クリケット 得意・苦手</h1>
+        <h1>得意・苦手</h1>
       </header>
       <div class="screen-content" id="ranking-content"></div>
     </section>
@@ -178,27 +184,27 @@
   <!-- ボトムナビ -->
   <nav id="bottom-nav">
     <button class="nav-btn active" data-screen="home">
-      <span class="nav-icon">🏠</span>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>
       <span class="nav-label">ホーム</span>
     </button>
-    <button class="nav-btn" data-screen="record">
-      <span class="nav-icon">✏️</span>
+    <button class="nav-btn nav-btn--record" data-screen="record">
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       <span class="nav-label">記録</span>
     </button>
     <button class="nav-btn" data-screen="history">
-      <span class="nav-icon">📋</span>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>
       <span class="nav-label">履歴</span>
     </button>
     <button class="nav-btn" data-screen="best">
-      <span class="nav-icon">🏆</span>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.500 5M17 6h3c0 3-1 5-3.500 5M12 14v5M8.500 20h7"/></svg>
       <span class="nav-label">ベスト</span>
     </button>
     <button class="nav-btn" data-screen="ranking">
-      <span class="nav-icon">🎯</span>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/></svg>
       <span class="nav-label">ランキング</span>
     </button>
     <button class="nav-btn" data-screen="monthly">
-      <span class="nav-icon">📅</span>
+      <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>
       <span class="nav-label">月間</span>
     </button>
   </nav>
@@ -235,7 +241,7 @@
   <!-- 自己ベスト演出 -->
   <div id="celebration" class="celebration hidden">
     <div class="celebration-box">
-      <span class="cel-emoji">🎯</span>
+      <img src="icon.svg" alt="" class="cel-mark">
       <h2 class="cel-title">自己ベスト更新！</h2>
       <p class="cel-sub" id="cel-detail"></p>
       <p class="cel-tap">タップして閉じる</p>
@@ -318,7 +324,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
-  <script src="rotation.js?v=1.6.2"></script>
-  <script src="app.js?v=1.6.2"></script>
+  <script src="rotation.js?v=1.7.0"></script>
+  <script src="app.js?v=1.7.0"></script>
 </body>
 </html>

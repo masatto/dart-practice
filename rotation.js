@@ -392,11 +392,11 @@ function rotStatsHtml(records) {
 
   return `
     <div class="rank-table">
-      <div class="rank-table-title">ROTATION — ナンバー別（MPRが高い順）</div>
+      <div class="rank-table-title">ROTATION ナンバー別（MPRが高い順）</div>
       ${rotTable(['No.', 'MPR', '命中率', 'S', 'D', 'T'], nums.map(n => rotStatRow(n, by[n])))}
     </div>
     <div class="rank-table">
-      <div class="rank-table-title">ROTATION — 直近${recent.length}回のMPR推移</div>
+      <div class="rank-table-title">ROTATION 直近${recent.length}回のMPR推移</div>
       ${rotTable(['No.', ...recent.map(x => Utils.formatDateShort(x.date))], trend)}
     </div>`;
 }
